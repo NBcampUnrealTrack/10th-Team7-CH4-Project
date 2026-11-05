@@ -25,4 +25,12 @@ protected:
     // UPROPERTY로 관리해서 사용 중인 위젯의 참조를 유지한다.
     UPROPERTY(Transient)
     TObjectPtr<UTitleWidget> TitleWidget;
+
+    // 위젯의 시작 요청을 받아 게임 시작 흐름을 처리한다.
+    UFUNCTION()
+    void HandleStartRequested();
+
+    // 위젯의 종료 요청을 받아 실제 게임을 종료한다.
+    UFUNCTION()
+    void HandleQuitRequested();
 };

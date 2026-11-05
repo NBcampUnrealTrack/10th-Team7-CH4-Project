@@ -8,11 +8,27 @@
 class UButton;
 class UWidgetAnimation;
 
+// 시작 애니메이션 완료 후 게임 시작을 요청하는 이벤트.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FTitleStartRequested);
+
+// 종료 애니메이션 완료 후 게임 종료를 요청하는 이벤트.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FTitleQuitRequested);
+
+
 // 타이틀 화면의 시작·종료 버튼 동작을 관리.
 UCLASS()
 class PROJECT7_API UTitleWidget : public UUserWidget
 {
     GENERATED_BODY()
+
+public:
+    // 컨트롤러가 이 이벤트에 연결해 실제 시작 처리를 담당한다.
+    UPROPERTY(BlueprintAssignable, Category = "Title|Events")
+    FTitleStartRequested OnStartRequested;
+
+    // 컨트롤러가 이 이벤트에 연결해 실제 종료 처리를 담당한다.
+    UPROPERTY(BlueprintAssignable, Category = "Title|Events")
+    FTitleQuitRequested OnQuitRequested;
 
 protected:
     // 위젯 인스턴스 초기화 시 버튼과 클릭 함수를 연결.
@@ -48,4 +64,8 @@ protected:
 
     // 연속 클릭으로 애니메이션과 동작이 중복 실행되는 것을 막는다.
     bool bIsTransitioning = false;
+
+    // 시작 애니메이션이 끝나면 시작 요청을 전달한다.
+    UFUNCTION()
+    void OnStartAnimationFinished();
 };
