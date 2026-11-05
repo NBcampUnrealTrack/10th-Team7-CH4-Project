@@ -35,12 +35,20 @@ public:
     UPROPERTY(EditDefaultsOnly,BlueprintReadOnly,Category = "A7|Stage")
     EA7StageType CurrentStage = EA7StageType::None;
 
-    // 스테이지 클리어 기준 (0~100)
+    // 도감 클리어 기준 (0~100)
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly,
         Category = "A7|Progress",
         meta = (ClampMin = "0.0", ClampMax = "100.0"))
     float RequiredProgress = 80.0f;
 
+    // 도감 80% 스킬 강화 가능
+    UPROPERTY(
+        EditDefaultsOnly,
+        BlueprintReadOnly,
+        Category = "A7|Skill",
+        meta = (ClampMin = "0.0", ClampMax = "100.0")
+    )
+    float SkillUpgradeRequiredProgress = 80.0f;
 
     // 스테이지 시작
     UFUNCTION(BlueprintCallable, Category = "A7|GameLoop")
@@ -61,6 +69,14 @@ public:
     // 클리어 조건 검사
     UFUNCTION(BlueprintPure, Category = "A7|Progress")
     bool IsStageClearConditionMet() const;
+
+    // 스킬 강화 가능 조건 확인
+    UFUNCTION(BlueprintPure, Category = "A7|Skill")
+    bool IsSkillUpgradeConditionMet() const;
+
+    // 스킬 강화 가능 기록 처리
+    UFUNCTION(BlueprintCallable, Category = "A7|Skill")
+    void CheckSkillUpgradeAvailability();
 
     // 현재 GameState 가져오기
     UFUNCTION(BlueprintPure, Category = "A7|GameLoop")

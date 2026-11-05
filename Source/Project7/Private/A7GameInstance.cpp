@@ -10,6 +10,9 @@ void UA7GameInstance::StartNewGame()
     bStageBCleared = false;
     bFinalCleared = false;
 
+    bStageASkillUpgradeAvailable = false;
+    bStageBSkillUpgradeAvailable = false;
+
     UE_LOG(LogTemp,Warning,TEXT("[A7] New Game Started"));
 
     PrintGameProgress();
@@ -52,6 +55,42 @@ bool UA7GameInstance::IsBossUnlocked() const
     return bStageACleared && bStageBCleared;
 }
 
+void UA7GameInstance::EnableStageASkillUpgrade()
+{
+    if (bStageASkillUpgradeAvailable)
+    {
+        return;
+    }
+
+    bStageASkillUpgradeAvailable = true;
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Stage A Skill Upgrade Available"));
+}
+
+void UA7GameInstance::EnableStageBSkillUpgrade()
+{
+    if (bStageBSkillUpgradeAvailable)
+    {
+        return;
+    }
+
+    bStageBSkillUpgradeAvailable = true;
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Stage B Skill Upgrade Available"));
+}
+
+bool UA7GameInstance::IsStageASkillUpgradeAvailable() const
+{
+    return bStageASkillUpgradeAvailable;
+}
+
+bool UA7GameInstance::IsStageBSkillUpgradeAvailable() const
+{
+    return bStageBSkillUpgradeAvailable;
+}
+
 void UA7GameInstance::PrintGameProgress() const
 {
     const FString Message = FString::Printf(
@@ -62,6 +101,15 @@ void UA7GameInstance::PrintGameProgress() const
     );
 
     UE_LOG(LogTemp,Warning,TEXT("[A7] %s"),*Message);
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Upgrade A: %s | Upgrade B: %s"),
+        bStageASkillUpgradeAvailable
+        ? TEXT("Available") : TEXT("Locked"),
+        bStageBSkillUpgradeAvailable
+        ? TEXT("Available") : TEXT("Locked")
+    );
+
 
     if (GEngine)
     {

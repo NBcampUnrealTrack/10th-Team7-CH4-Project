@@ -31,9 +31,9 @@ UA7GameInstance* AA7GameMode::GetA7GameInstance() const
 
 void AA7GameMode::StartStage()
 {
-    AA7GameState* A7GameState = GetA7GameState();
+    AA7GameState* State = GetA7GameState();
 
-    if (!A7GameState)
+    if (!State)
     {
         UE_LOG(LogTemp,Error,TEXT("[A7] GameState Not Found"));
         return;
@@ -45,61 +45,61 @@ void AA7GameMode::StartStage()
         return;
     }
 
-    if (A7GameState->GetGamePhase() == EA7GamePhase::Cleared)
+    if (State->GetGamePhase() == EA7GamePhase::Cleared)
     {
-        UE_LOG(LogTemp, Warning, TEXT("[A7] Stage Already Cleared"));
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Already Cleared"));
         return;
     }
 
-    A7GameState->SetGamePhase(EA7GamePhase::Playing);
+    State->SetGamePhase(EA7GamePhase::Playing);
 
     UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Started"));
 }
 
 void AA7GameMode::ClearStage()
 {
-    AA7GameState* A7GameState = GetA7GameState();
-    UA7GameInstance* A7GameInstance = GetA7GameInstance();
+    AA7GameState* State = GetA7GameState();
+    UA7GameInstance* Instance = GetA7GameInstance();
 
-    if (!A7GameState || !A7GameInstance)
+    if (!State || !Instance)
     {
         UE_LOG(LogTemp,Error,TEXT("[A7] GameState or GameInstance Not Found"));
         return;
     }
 
-    // Playing 상태에서만 클리어 가능
-    if (A7GameState->GetGamePhase() != EA7GamePhase::Playing)
+    // Playing 상태에서만 클리어 처리
+    if (State->GetGamePhase() != EA7GamePhase::Playing)
     {
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Cannot Clear: Stage Is Not Playing"));
         return;
     }
 
-    // 스테이지별 클리어 기록
+    // 도감 80% 이상인지 확인
+    if (!IsStageClearConditionMet())
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Clear Progress Not Reached"));
+        return;
+    }
+
     switch (CurrentStage)
     {
     case EA7StageType::StageA:
-
-        A7GameInstance->CompleteStageA();
+        Instance->CompleteStageA();
         break;
 
     case EA7StageType::StageB:
-
-        A7GameInstance->CompleteStageB();
+        Instance->CompleteStageB();
         break;
 
     default:
-
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Cannot Clear: Invalid Stage"));
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Invalid Stage"));
         return;
     }
 
-    // GameState 클리어 처리
-    A7GameState->SetGamePhase(EA7GamePhase::Cleared);
+    State->SetGamePhase(EA7GamePhase::Cleared);
 
     UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Cleared Successfully"));
 
-    // 보스 해금 확인
-    if (A7GameInstance->IsBossUnlocked())
+    if (Instance->IsBossUnlocked())
     {
         UE_LOG(LogTemp,Warning,TEXT("[A7] Boss Unlocked!"));
     }
@@ -107,56 +107,126 @@ void AA7GameMode::ClearStage()
 
 void AA7GameMode::ResetStage()
 {
-    AA7GameState* A7GameState = GetA7GameState();
+    AA7GameState* State = GetA7GameState();
 
-    if (!A7GameState)
+    if (!State)
     {
         UE_LOG(LogTemp,Error,TEXT("[A7] GameState Not Found"));
         return;
     }
 
-    A7GameState->ResetGamePhase();
-    A7GameState->ResetStageProgress();
+    State->ResetGamePhase();
+    State->ResetStageProgress();
 
     UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Reset"));
 }
 
 void AA7GameMode::UpdateStageProgress(float NewProgress)
 {
-    AA7GameState* A7GameState = GetA7GameState();
+    AA7GameState* State = GetA7GameState();
 
-    if (!A7GameState)
+    if (!State)
     {
-        UE_LOG(LogTemp, Error, TEXT("[A7] GameState Not Found"));
+        UE_LOG(LogTemp,Error,TEXT("[A7] GameState Not Found"));
         return;
     }
 
-    // Playing 상태에서만 진행률 업데이트
-    if (A7GameState->GetGamePhase() != EA7GamePhase::Playing)
+    if (CurrentStage == EA7StageType::None)
     {
-        UE_LOG(LogTemp, Warning,
-            TEXT("[A7] Cannot Update Progress: Not Playing"));
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Progress Update: Invalid Stage"));
         return;
     }
 
-    // 진행률 저장
-    A7GameState->SetStageProgress(NewProgress);
+    const EA7GamePhase Phase = State->GetGamePhase();
 
-    // 클리어 조건 충족 시 자동 클리어
-    if (IsStageClearConditionMet())
+    // Playing 또는 Cleared 상태에서 진행률 갱신
+    if (Phase != EA7GamePhase::Playing &&
+        Phase != EA7GamePhase::Cleared)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Cannot Update Progress: Waiting"));
+        return;
+    }
+
+    // 0~100 범위로 제한
+    const float ClampedProgress = FMath::Clamp(
+        NewProgress,
+        0.0f,
+        100.0f
+    );
+
+    // 기존 진행률보다 낮아지지 않도록 처리
+    const float FinalProgress = FMath::Max(
+        State->GetStageProgress(),
+        ClampedProgress
+    );
+
+    State->SetStageProgress(FinalProgress);
+
+    // 80% 도달 시 클리어
+    if (Phase == EA7GamePhase::Playing &&
+        IsStageClearConditionMet())
     {
         ClearStage();
     }
+
+    // 80% 도달 시 스킬 강화 가능 처리
+    CheckSkillUpgradeAvailability();
 }
 
 bool AA7GameMode::IsStageClearConditionMet() const
 {
-    const AA7GameState* A7GameState = GetA7GameState();
+    const AA7GameState* State = GetA7GameState();
 
-    if (!A7GameState)
+    if (!State)
     {
         return false;
     }
 
-    return A7GameState->GetStageProgress() >= RequiredProgress;
+    return State->GetStageProgress() >= RequiredProgress;
+}
+
+bool AA7GameMode::IsSkillUpgradeConditionMet() const
+{
+    const AA7GameState* State = GetA7GameState();
+
+    if (!State)
+    {
+        return false;
+    }
+
+    return State->GetStageProgress() >= SkillUpgradeRequiredProgress;
+}
+
+void AA7GameMode::CheckSkillUpgradeAvailability()
+{
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!Instance)
+    {
+        UE_LOG(LogTemp,Error,TEXT("[A7] GameInstance Not Found"));
+        return;
+    }
+
+    if (!IsSkillUpgradeConditionMet())
+    {
+        return;
+    }
+
+    switch (CurrentStage)
+    {
+    case EA7StageType::StageA:
+
+        Instance->EnableStageASkillUpgrade();
+        break;
+
+    case EA7StageType::StageB:
+
+        Instance->EnableStageBSkillUpgrade();
+        break;
+
+    default:
+
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Skill Upgrade: Invalid Stage"));
+        break;
+    }
 }
