@@ -4,3 +4,5 @@
 #include "Modules/ModuleManager.h"
 
 IMPLEMENT_PRIMARY_GAME_MODULE( FDefaultGameModuleImpl, Project7, "Project7" );
+
+DEFINE_LOG_CATEGORY(LogProject7)
