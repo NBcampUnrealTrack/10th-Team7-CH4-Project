@@ -35,6 +35,13 @@ public:
     UPROPERTY(EditDefaultsOnly,BlueprintReadOnly,Category = "A7|Stage")
     EA7StageType CurrentStage = EA7StageType::None;
 
+    // 스테이지 클리어 기준 (0~100)
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly,
+        Category = "A7|Progress",
+        meta = (ClampMin = "0.0", ClampMax = "100.0"))
+    float RequiredProgress = 80.0f;
+
+
     // 스테이지 시작
     UFUNCTION(BlueprintCallable, Category = "A7|GameLoop")
     void StartStage();
@@ -46,6 +53,14 @@ public:
     // 스테이지 초기화
     UFUNCTION(BlueprintCallable, Category = "A7|GameLoop")
     void ResetStage();
+
+    // 도감 진행률 업데이트
+    UFUNCTION(BlueprintCallable, Category = "A7|Progress")
+    void UpdateStageProgress(float NewProgress);
+
+    // 클리어 조건 검사
+    UFUNCTION(BlueprintPure, Category = "A7|Progress")
+    bool IsStageClearConditionMet() const;
 
     // 현재 GameState 가져오기
     UFUNCTION(BlueprintPure, Category = "A7|GameLoop")

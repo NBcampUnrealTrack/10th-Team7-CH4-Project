@@ -45,6 +45,12 @@ void AA7GameMode::StartStage()
         return;
     }
 
+    if (A7GameState->GetGamePhase() == EA7GamePhase::Cleared)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Stage Already Cleared"));
+        return;
+    }
+
     A7GameState->SetGamePhase(EA7GamePhase::Playing);
 
     UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Started"));
@@ -110,6 +116,47 @@ void AA7GameMode::ResetStage()
     }
 
     A7GameState->ResetGamePhase();
+    A7GameState->ResetStageProgress();
 
     UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Reset"));
+}
+
+void AA7GameMode::UpdateStageProgress(float NewProgress)
+{
+    AA7GameState* A7GameState = GetA7GameState();
+
+    if (!A7GameState)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[A7] GameState Not Found"));
+        return;
+    }
+
+    // Playing 상태에서만 진행률 업데이트
+    if (A7GameState->GetGamePhase() != EA7GamePhase::Playing)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Cannot Update Progress: Not Playing"));
+        return;
+    }
+
+    // 진행률 저장
+    A7GameState->SetStageProgress(NewProgress);
+
+    // 클리어 조건 충족 시 자동 클리어
+    if (IsStageClearConditionMet())
+    {
+        ClearStage();
+    }
+}
+
+bool AA7GameMode::IsStageClearConditionMet() const
+{
+    const AA7GameState* A7GameState = GetA7GameState();
+
+    if (!A7GameState)
+    {
+        return false;
+    }
+
+    return A7GameState->GetStageProgress() >= RequiredProgress;
 }

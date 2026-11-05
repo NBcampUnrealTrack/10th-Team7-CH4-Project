@@ -35,3 +35,40 @@ void AA7GameState::ResetGamePhase()
 {
     SetGamePhase(EA7GamePhase::Waiting);
 }
+
+void AA7GameState::SetStageProgress(float NewProgress)
+{
+    // 진행률을 0~100 범위로 제한
+    const float ClampedProgress = FMath::Clamp(
+        NewProgress,
+        0.0f,
+        100.0f
+    );
+
+    // 기존 값과 같으면 변경하지 않음
+    if (FMath::IsNearlyEqual(StageProgress, ClampedProgress))
+    {
+        return;
+    }
+
+    StageProgress = ClampedProgress;
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7] Stage Progress: %.1f%%"),
+        StageProgress
+    );
+
+    OnStageProgressChanged.Broadcast(StageProgress);
+}
+
+float AA7GameState::GetStageProgress() const
+{
+    return StageProgress;
+}
+
+void AA7GameState::ResetStageProgress()
+{
+    SetStageProgress(0.0f);
+}

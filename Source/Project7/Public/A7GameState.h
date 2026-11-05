@@ -22,6 +22,13 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
     NewPhase
 );
 
+// 도감 진행률 변경 이벤트
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
+    FA7StageProgressChanged,
+    float,
+    NewProgress
+);
+
 
 /**
  * 
@@ -37,9 +44,17 @@ public:
     UPROPERTY(BlueprintReadOnly,Category = "A7|GameLoop")
     EA7GamePhase CurrentPhase = EA7GamePhase::Waiting;
 
+    // 현재 스테이지 진행률 (0~100)
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Progress")
+    float StageProgress = 0.0f;
+
     // 게임 상태 변경 이벤트
     UPROPERTY(BlueprintAssignable,Category = "A7|Events")
     FA7GamePhaseChanged OnGamePhaseChanged;
+
+    // 진행률 변경 이벤트
+    UPROPERTY(BlueprintAssignable, Category = "A7|Events")
+    FA7StageProgressChanged OnStageProgressChanged;
 
     // 게임 상태 변경 함수
     UFUNCTION(BlueprintCallable,Category = "A7|GameLoop")
@@ -52,4 +67,16 @@ public:
     // 게임 상태 초기화
     UFUNCTION(BlueprintCallable,Category = "A7|GameLoop")
     void ResetGamePhase();
+
+    // 진행률 변경
+    UFUNCTION(BlueprintCallable, Category = "A7|Progress")
+    void SetStageProgress(float NewProgress);
+
+    // 진행률 가져오기
+    UFUNCTION(BlueprintPure, Category = "A7|Progress")
+    float GetStageProgress() const;
+
+    // 진행률 초기화
+    UFUNCTION(BlueprintCallable, Category = "A7|Progress")
+    void ResetStageProgress();
 };
