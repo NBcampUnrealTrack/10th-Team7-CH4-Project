@@ -127,13 +127,11 @@ void AA7GameMode::UpdateStageProgress(float NewProgress)
 
     if (!State)
     {
-        UE_LOG(LogTemp,Error,TEXT("[A7] GameState Not Found"));
         return;
     }
 
-    if (CurrentStage == EA7StageType::None)
+    if (CurrentStage == EA7StageType::None || CurrentStage == EA7StageType::Boss)
     {
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Progress Update: Invalid Stage"));
         return;
     }
 
@@ -143,7 +141,6 @@ void AA7GameMode::UpdateStageProgress(float NewProgress)
     if (Phase != EA7GamePhase::Playing &&
         Phase != EA7GamePhase::Cleared)
     {
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Cannot Update Progress: Waiting"));
         return;
     }
 
@@ -163,8 +160,7 @@ void AA7GameMode::UpdateStageProgress(float NewProgress)
     State->SetStageProgress(FinalProgress);
 
     // 80% 도달 시 클리어
-    if (Phase == EA7GamePhase::Playing &&
-        IsStageClearConditionMet())
+    if (Phase == EA7GamePhase::Playing && IsStageClearConditionMet())
     {
         ClearStage();
     }
@@ -177,37 +173,21 @@ bool AA7GameMode::IsStageClearConditionMet() const
 {
     const AA7GameState* State = GetA7GameState();
 
-    if (!State)
-    {
-        return false;
-    }
-
-    return State->GetStageProgress() >= RequiredProgress;
+    return State && State->GetStageProgress() >= RequiredProgress;
 }
 
 bool AA7GameMode::IsSkillUpgradeConditionMet() const
 {
     const AA7GameState* State = GetA7GameState();
 
-    if (!State)
-    {
-        return false;
-    }
-
-    return State->GetStageProgress() >= SkillUpgradeRequiredProgress;
+    return State && State->GetStageProgress() >= SkillUpgradeRequiredProgress;
 }
 
 void AA7GameMode::CheckSkillUpgradeAvailability()
 {
     UA7GameInstance* Instance = GetA7GameInstance();
 
-    if (!Instance)
-    {
-        UE_LOG(LogTemp,Error,TEXT("[A7] GameInstance Not Found"));
-        return;
-    }
-
-    if (!IsSkillUpgradeConditionMet())
+    if (!Instance || !IsSkillUpgradeConditionMet())
     {
         return;
     }
@@ -225,8 +205,87 @@ void AA7GameMode::CheckSkillUpgradeAvailability()
         break;
 
     default:
-
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Skill Upgrade: Invalid Stage"));
         break;
+    }
+}
+
+bool AA7GameMode::CanEnterBossStage() const
+{
+    const UA7GameInstance* Instance = GetA7GameInstance();
+
+    return Instance && Instance->IsBossUnlocked();
+}
+
+void AA7GameMode::StartBossStage()
+{
+    AA7GameState* State = GetA7GameState();
+
+    if (!State)
+    {
+        return;
+    }
+
+    if (CurrentStage != EA7StageType::Boss)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Not A Boss Stage"));
+        return;
+    }
+
+    if (!CanEnterBossStage())
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Boss Stage Locked"));
+        return;
+    }
+
+    if (State->GetGamePhase() == EA7GamePhase::Cleared)
+    {
+        return;
+    }
+
+    State->SetGamePhase(EA7GamePhase::Playing);
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Boss Stage Started"));
+}
+
+void AA7GameMode::ClearBossStage()
+{
+    AA7GameState* State = GetA7GameState();
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!State || !Instance)
+    {
+        return;
+    }
+
+    if (CurrentStage != EA7StageType::Boss)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Cannot Clear: Not Boss Stage"));
+        return;
+    }
+
+    if (State->GetGamePhase() != EA7GamePhase::Playing)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Cannot Clear: Boss Not Playing"));
+        return;
+    }
+
+    if (!CanEnterBossStage())
+    {
+        return;
+    }
+
+    Instance->CompleteFinalBoss();
+
+    if (Instance->IsGameCompleted())
+    {
+        State->SetGamePhase(EA7GamePhase::Cleared);
+
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Final Game Completed"));
     }
 }

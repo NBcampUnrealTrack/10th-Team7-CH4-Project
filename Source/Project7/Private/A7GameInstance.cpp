@@ -2,6 +2,8 @@
 
 
 #include "A7GameInstance.h"
+#include "A7SaveGame.h"
+#include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
 
 void UA7GameInstance::StartNewGame()
@@ -55,6 +57,32 @@ bool UA7GameInstance::IsBossUnlocked() const
     return bStageACleared && bStageBCleared;
 }
 
+void UA7GameInstance::CompleteFinalBoss()
+{
+    if (bFinalCleared)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Final Boss Already Cleared"));
+        return;
+    }
+
+    if (!IsBossUnlocked())
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Cannot Clear Boss: Stage A/B Not Cleared"));
+        return;
+    }
+
+    bFinalCleared = true;
+
+    UE_LOG(LogTemp,Warning,TEXT("[A7] Final Boss Cleared! Game Completed"));
+
+    PrintGameProgress();
+}
+
+bool UA7GameInstance::IsGameCompleted() const
+{
+    return bFinalCleared;
+}
+
 void UA7GameInstance::EnableStageASkillUpgrade()
 {
     if (bStageASkillUpgradeAvailable)
@@ -64,8 +92,7 @@ void UA7GameInstance::EnableStageASkillUpgrade()
 
     bStageASkillUpgradeAvailable = true;
 
-    UE_LOG(LogTemp, Warning,
-        TEXT("[A7] Stage A Skill Upgrade Available"));
+    UE_LOG(LogTemp,Warning,TEXT("[A7] Stage A Skill Upgrade Available"));
 }
 
 void UA7GameInstance::EnableStageBSkillUpgrade()
@@ -77,8 +104,7 @@ void UA7GameInstance::EnableStageBSkillUpgrade()
 
     bStageBSkillUpgradeAvailable = true;
 
-    UE_LOG(LogTemp, Warning,
-        TEXT("[A7] Stage B Skill Upgrade Available"));
+    UE_LOG(LogTemp,Warning,TEXT("[A7] Stage B Skill Upgrade Available"));
 }
 
 bool UA7GameInstance::IsStageASkillUpgradeAvailable() const
@@ -90,6 +116,102 @@ bool UA7GameInstance::IsStageBSkillUpgradeAvailable() const
 {
     return bStageBSkillUpgradeAvailable;
 }
+
+bool UA7GameInstance::SaveGameData()
+{
+    UA7SaveGame* SaveObject = Cast<UA7SaveGame>(
+        UGameplayStatics::CreateSaveGameObject(
+            UA7SaveGame::StaticClass()
+        )
+    );
+
+    if (!SaveObject)
+    {
+        UE_LOG(LogTemp,Error,TEXT("[A7] Failed To Create SaveGame Object"));
+        return false;
+    }
+
+    // 현재 GameInstance 값을 저장 객체에 복사
+    SaveObject->bStageACleared = bStageACleared;
+    SaveObject->bStageBCleared = bStageBCleared;
+    SaveObject->bFinalCleared = bFinalCleared;
+
+    SaveObject->bStageASkillUpgradeAvailable =
+        bStageASkillUpgradeAvailable;
+
+    SaveObject->bStageBSkillUpgradeAvailable =
+        bStageBSkillUpgradeAvailable;
+
+    // 저장 파일에 기록
+    const bool bSuccess =
+        UGameplayStatics::SaveGameToSlot(
+            SaveObject,
+            SaveSlotName,
+            SaveUserIndex
+        );
+
+    if (bSuccess)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Game Saved Successfully"));
+    }
+    else
+    {
+        UE_LOG(LogTemp,Error,TEXT("[A7] Game Save Failed"));
+    }
+
+    return bSuccess;
+}
+
+bool UA7GameInstance::LoadGameData()
+{
+    // 저장 파일 존재 여부 확인
+    if (!DoesSaveExist())
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] No Save File Found"));
+        return false;
+    }
+
+    USaveGame* LoadedObject =
+        UGameplayStatics::LoadGameFromSlot(
+            SaveSlotName,
+            SaveUserIndex
+        );
+
+    UA7SaveGame* SaveObject =
+        Cast<UA7SaveGame>(LoadedObject);
+
+    if (!SaveObject)
+    {
+        UE_LOG(LogTemp,Error,TEXT("[A7] Failed To Load SaveGame"));
+        return false;
+    }
+
+    // 저장된 값을 GameInstance에 복원
+    bStageACleared = SaveObject->bStageACleared;
+    bStageBCleared = SaveObject->bStageBCleared;
+    bFinalCleared = SaveObject->bFinalCleared;
+
+    bStageASkillUpgradeAvailable =
+        SaveObject->bStageASkillUpgradeAvailable;
+
+    bStageBSkillUpgradeAvailable =
+        SaveObject->bStageBSkillUpgradeAvailable;
+
+    UE_LOG(LogTemp,Warning,TEXT("[A7] Game Loaded Successfully"));
+
+    PrintGameProgress();
+
+    return true;
+}
+
+bool UA7GameInstance::DoesSaveExist() const
+{
+    return UGameplayStatics::DoesSaveGameExist(
+        SaveSlotName,
+        SaveUserIndex
+    );
+}
+
 
 void UA7GameInstance::PrintGameProgress() const
 {

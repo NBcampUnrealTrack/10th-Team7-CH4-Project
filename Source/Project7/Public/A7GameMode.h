@@ -15,7 +15,8 @@ enum class EA7StageType : uint8
 {
     None UMETA(DisplayName = "None"),
     StageA UMETA(DisplayName = "Stage A"),
-    StageB UMETA(DisplayName = "Stage B")
+    StageB UMETA(DisplayName = "Stage B"),
+    Boss UMETA(DisplayName = "Boss")
 };
 
 
@@ -77,6 +78,18 @@ public:
     // 스킬 강화 가능 기록 처리
     UFUNCTION(BlueprintCallable, Category = "A7|Skill")
     void CheckSkillUpgradeAvailability();
+
+    // 보스 도전 가능 여부
+    UFUNCTION(BlueprintPure, Category = "A7|Boss")
+    bool CanEnterBossStage() const;
+
+    // 보스 스테이지 시작
+    UFUNCTION(BlueprintCallable, Category = "A7|Boss")
+    void StartBossStage();
+
+    // 보스 클리어 처리
+    UFUNCTION(BlueprintCallable, Category = "A7|Boss")
+    void ClearBossStage();
 
     // 현재 GameState 가져오기
     UFUNCTION(BlueprintPure, Category = "A7|GameLoop")
