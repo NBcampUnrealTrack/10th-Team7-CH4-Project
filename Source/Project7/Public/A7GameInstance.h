@@ -32,6 +32,40 @@ public:
     UFUNCTION(BlueprintPure, Category = "A7|Boss")
     bool IsBossUnlocked() const;
 
+    // 최종 보스 클리어 기록
+    UFUNCTION(BlueprintCallable, Category = "A7|Boss")
+    void CompleteFinalBoss();
+
+    // 게임 최종 완료 여부
+    UFUNCTION(BlueprintPure, Category = "A7|Boss")
+    bool IsGameCompleted() const;
+
+    // 스킬 강화 가능 상태 설정
+    UFUNCTION(BlueprintCallable, Category = "A7|Skill")
+    void EnableStageASkillUpgrade();
+
+    UFUNCTION(BlueprintCallable, Category = "A7|Skill")
+    void EnableStageBSkillUpgrade();
+
+    // 스킬 강화 가능 여부 조회
+    UFUNCTION(BlueprintPure, Category = "A7|Skill")
+    bool IsStageASkillUpgradeAvailable() const;
+
+    UFUNCTION(BlueprintPure, Category = "A7|Skill")
+    bool IsStageBSkillUpgradeAvailable() const;
+
+    // 게임 저장
+    UFUNCTION(BlueprintCallable, Category = "A7|Save")
+    bool SaveGameData();
+
+    // 게임 불러오기
+    UFUNCTION(BlueprintCallable, Category = "A7|Save")
+    bool LoadGameData();
+
+    // 저장 파일 존재 여부
+    UFUNCTION(BlueprintPure, Category = "A7|Save")
+    bool DoesSaveExist() const;
+
     // 현재 진행 상황 출력
     UFUNCTION(BlueprintCallable, Category = "A7|Debug")
     void PrintGameProgress() const;
@@ -47,4 +81,19 @@ public:
     // 최종 보스 클리어 기록
     UPROPERTY(BlueprintReadOnly, Category = "A7|Boss")
     bool bFinalCleared = false;
+
+    // 스킬 강화 가능 여부
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Skill")
+    bool bStageASkillUpgradeAvailable = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Skill")
+    bool bStageBSkillUpgradeAvailable = false;
+
+private:
+
+    // 저장 슬롯 이름
+    FString SaveSlotName = TEXT("Project7_Save");
+
+    // 저장 사용자 번호
+    int32 SaveUserIndex = 0;
 };

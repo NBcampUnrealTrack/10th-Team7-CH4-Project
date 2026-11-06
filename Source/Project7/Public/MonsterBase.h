@@ -4,17 +4,37 @@
 #include "GameFramework/Character.h"
 #include "MonsterBase.generated.h"
 
+class AMonsterBase;
+
 UENUM(BlueprintType)
 enum class EMonsterState : uint8
 {
-	//¼øÂû 
+	// ï¿½ï¿½ï¿½ï¿½
 	Patrol,
-	//°æ°è 
+	// ï¿½ï¿½ï¿½ (ï¿½Ã·ï¿½ï¿½Ì¾ï¿½ ï¿½ß°ï¿½ ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½)
 	Alert,
-	//°ø°Ý ´ë±â
-	AttackWait
+	// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ (ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½Å¸ï¿½ ï¿½ï¿½)
+	AttackWait,
+	// ï¿½ï¿½ï¿½
+	Dead
 };
 
+// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ ï¿½ï¿½ ï¿½Ìµï¿½ ï¿½ï¿½ï¿½ï¿½ (ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½Æ®ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ìµï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ ï¿½ï¿½ï¿½)
+UENUM(BlueprintType)
+enum class EStrafeDir : uint8
+{
+	Forward,
+	Back,
+	Left,
+	Right
+};
+
+// HPï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ (UI Ã¼ï¿½Â¹ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½)
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnMonsterHPChanged, float, CurrentHP, float, MaxHP);
+// ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMonsterDeath, AMonsterBase*, Monster);
+
+UCLASS()
 class PROJECT7_API AMonsterBase : public ACharacter
 {
 	GENERATED_BODY()
@@ -23,38 +43,99 @@ public:
 
 	AMonsterBase();
 
+	// ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ Ã³ï¿½ï¿½ (UGameplayStatics::ApplyDamage ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½)
+	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent,
+		class AController* EventInstigator, AActor* DamageCauser) override;
+
+	UFUNCTION(BlueprintPure, Category = "Monster|HP")
+	float GetCurrentHP() const { return CurrentHP; }
+
+	UFUNCTION(BlueprintPure, Category = "Monster|HP")
+	float GetMaxHP() const { return MaxHP; }
+
+	UFUNCTION(BlueprintPure, Category = "Monster|HP")
+	float GetHPRatio() const { return MaxHP > 0.f ? CurrentHP / MaxHP : 0.f; }
+
+	UFUNCTION(BlueprintPure, Category = "Monster|HP")
+	bool IsDead() const { return State == EMonsterState::Dead; }
+
+	UPROPERTY(BlueprintAssignable, Category = "Monster|HP")
+	FOnMonsterHPChanged OnHPChanged;
+
+	UPROPERTY(BlueprintAssignable, Category = "Monster|HP")
+	FOnMonsterDeath OnDeath;
+
 protected:
 
 	virtual void BeginPlay() override;
 
+	// AI ï¿½ï¿½ï¿½ï¿½ (Å¸ï¿½Ì¸Ó·ï¿½ ï¿½Ö±ï¿½ï¿½ï¿½ È£ï¿½ï¿½)
 	void UpdateAI();
 
+	// È¨ ï¿½ï¿½Ä¡ ï¿½Öºï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ìµï¿½
 	void MoveRandomPoint();
 
+	// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ã·ï¿½ï¿½Ì¾ï¿½ Ã£ï¿½ï¿½ (ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ nullptr, OutDistance ï¿½ï¿½ ï¿½Ö´ë°ª)
 	APawn* FindNearestPlayer(float& OutDistance) const;
+
+	// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½È¯ ï¿½ï¿½ï¿½ï¿½
+	void EnterAlert();
+	void EnterAttackWait();
+	void ReturnToPatrol();
+
+	// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ìµï¿½
+	void OnPatrolWaitFinished();
+
+	// ï¿½ï¿½ï¿½ Ã³ï¿½ï¿½
+	virtual void Die();
+
+	// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ Ç¥ï¿½ï¿½
+	void DrawDebugRanges() const;
+
+	// ï¿½Ìµï¿½ ï¿½Óµï¿½ ï¿½ï¿½ï¿½ï¿½
+	void SetMoveSpeed(float NewSpeed);
 
 protected:
 
-	UPROPERTY(EditAnywhere, Category = "AI")
-	float PatrolRadius = 1000.f;// ¼øÂûÇÏ´Â ¹Ý°æ
+	/* ---------------- AI ---------------- */
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float DetectRang = 800.f;// ÇÃ·¹ÀÌ¾î ¹ß°ß ¹Ý°æ
+	float PatrolRadius = 1000.f; // ï¿½ï¿½ï¿½ï¿½ï¿½Ï´ï¿½ ï¿½Ý°ï¿½ (ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½Ä¡ ï¿½ï¿½ï¿½ï¿½)
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float LoseRange = 1200.f;// ÇÃ·¹ÀÌ¾î¸¦ ³õÄ¡´Â ¹Ý°æ
+	float DetectRange = 800.f; // ï¿½Ã·ï¿½ï¿½Ì¾ï¿½ ï¿½ß°ï¿½ ï¿½Ý°ï¿½
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float PatrolWaitTime = 2.f;// À§Ä¡ ÀÌµ¿ÈÄ µô·¹ÀÌ ½Ã°£
+	float LoseRange = 1200.f; // ï¿½Ã·ï¿½ï¿½Ì¾î¸¦ ï¿½ï¿½Ä¡ï¿½ï¿½ ï¿½Ý°ï¿½ (DetectRange ï¿½ï¿½ï¿½ï¿½ Å©ï¿½ï¿½)
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float PatrolSpeed = 200.f;// ¼øÂûÇÏ´Â ¼Óµµ
+	float AttackRange = 150.f; // ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½È¯ï¿½Ç´ï¿½ ï¿½Ý°ï¿½
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float ChaseSpeed = 450.f;// ÇÃ·¹ÀÌ¾î¸¦ ¦i¾Æ¿À´Â ¼Óµµ
+	float PatrolWaitTime = 2.f; // ï¿½ï¿½Ä¡ ï¿½Ìµï¿½ ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ã°ï¿½
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	bool bDrawDebug = true; // ¹üÀ§ µð¹ö±×¿ë
+	float PatrolSpeed = 200.f; // ï¿½ï¿½ï¿½ï¿½ï¿½Ï´ï¿½ ï¿½Óµï¿½
+
+	UPROPERTY(EditAnywhere, Category = "AI")
+	float ChaseSpeed = 450.f; // ï¿½Ã·ï¿½ï¿½Ì¾î¸¦ ï¿½Ñ¾Æ¿ï¿½ï¿½ï¿½ ï¿½Óµï¿½
+
+	UPROPERTY(EditAnywhere, Category = "AI")
+	float AIUpdateInterval = 0.2f; // AI ï¿½ï¿½ï¿½ï¿½ ï¿½Ö±ï¿½(ï¿½ï¿½)
+
+	UPROPERTY(EditAnywhere, Category = "AI")
+	bool bDrawDebug = true;
+
+	/* ---------------- HP ---------------- */
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|HP", meta = (ClampMin = "1.0"))
+	float MaxHP = 100.f;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Monster|HP")
+	float CurrentHP = 100.f;
+
+	UPROPERTY(EditAnywhere, Category = "Monster|HP")
+	float DeadLifeSpan = 5.f; // ï¿½ï¿½ï¿½ ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ã°ï¿½
 
 private:
 
