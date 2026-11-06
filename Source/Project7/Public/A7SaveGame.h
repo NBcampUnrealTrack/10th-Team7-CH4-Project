@@ -33,4 +33,12 @@ public:
 
     UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
     bool bStageBSkillUpgradeAvailable = false;
+
+    // Stage A 도감 진행률 저장 (0~100)
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
+    float StageAProgress = 0.0f;
+
+    // Stage B 도감 진행률 저장 (0~100)
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
+    float StageBProgress = 0.0f;
 };
