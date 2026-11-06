@@ -17,7 +17,6 @@ enum class EA7StageType : uint8
     StageA UMETA(DisplayName = "Stage A"),
     StageB UMETA(DisplayName = "Stage B"),
     Boss UMETA(DisplayName = "Boss")
-    StageB UMETA(DisplayName = "Stage B")
 };
 
 

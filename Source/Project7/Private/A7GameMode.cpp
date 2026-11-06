@@ -14,7 +14,7 @@ void AA7GameMode::BeginPlay()
 {
     Super::BeginPlay();
 
-    UE_LOG(LogTemp,Warning,TEXT("[A7] GameMode BeginPlay"));
+    UE_LOG(LogTemp, Warning, TEXT("[A7] GameMode BeginPlay"));
 
     ResetStage();
 }
@@ -34,36 +34,32 @@ void AA7GameMode::StartStage()
     AA7GameState* State = GetA7GameState();
 
     if (!State)
-    AA7GameState* A7GameState = GetA7GameState();
-
-    if (!A7GameState)
     {
-        UE_LOG(LogTemp,Error,TEXT("[A7] GameState Not Found"));
+        UE_LOG(LogTemp, Error, TEXT("[A7] GameState Not Found"));
         return;
     }
 
     if (CurrentStage == EA7StageType::None)
     {
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Current Stage Is None"));
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Current Stage Is None"));
+        return;
+    }
+
+    if (CurrentStage == EA7StageType::Boss)
+    {
+        StartBossStage();
         return;
     }
 
     if (State->GetGamePhase() == EA7GamePhase::Cleared)
     {
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Already Cleared"));
-        return;
-    }
-
-    State->SetGamePhase(EA7GamePhase::Playing);
-    if (A7GameState->GetGamePhase() == EA7GamePhase::Cleared)
-    {
         UE_LOG(LogTemp, Warning, TEXT("[A7] Stage Already Cleared"));
         return;
     }
 
-    A7GameState->SetGamePhase(EA7GamePhase::Playing);
+    State->SetGamePhase(EA7GamePhase::Playing);
 
-    UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Started"));
+    UE_LOG(LogTemp, Warning, TEXT("[A7] Stage Started"));
 }
 
 void AA7GameMode::ClearStage()
@@ -72,12 +68,8 @@ void AA7GameMode::ClearStage()
     UA7GameInstance* Instance = GetA7GameInstance();
 
     if (!State || !Instance)
-    AA7GameState* A7GameState = GetA7GameState();
-    UA7GameInstance* A7GameInstance = GetA7GameInstance();
-
-    if (!A7GameState || !A7GameInstance)
     {
-        UE_LOG(LogTemp,Error,TEXT("[A7] GameState or GameInstance Not Found"));
+        UE_LOG(LogTemp, Error, TEXT("[A7] GameState or GameInstance Not Found"));
         return;
     }
 
@@ -90,7 +82,7 @@ void AA7GameMode::ClearStage()
     // 도감 80% 이상인지 확인
     if (!IsStageClearConditionMet())
     {
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Clear Progress Not Reached"));
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Clear Progress Not Reached"));
         return;
     }
 
@@ -105,50 +97,18 @@ void AA7GameMode::ClearStage()
         break;
 
     default:
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Invalid Stage"));
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Invalid Stage"));
         return;
     }
 
     State->SetGamePhase(EA7GamePhase::Cleared);
 
-    UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Cleared Successfully"));
-
-    if (Instance->IsBossUnlocked())
-    // Playing 상태에서만 클리어 가능
-    if (A7GameState->GetGamePhase() != EA7GamePhase::Playing)
-    {
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Cannot Clear: Stage Is Not Playing"));
-        return;
-    }
-
-    // 스테이지별 클리어 기록
-    switch (CurrentStage)
-    {
-    case EA7StageType::StageA:
-
-        A7GameInstance->CompleteStageA();
-        break;
-
-    case EA7StageType::StageB:
-
-        A7GameInstance->CompleteStageB();
-        break;
-
-    default:
-
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Cannot Clear: Invalid Stage"));
-        return;
-    }
-
-    // GameState 클리어 처리
-    A7GameState->SetGamePhase(EA7GamePhase::Cleared);
-
-    UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Cleared Successfully"));
+    UE_LOG(LogTemp, Warning, TEXT("[A7] Stage Cleared Successfully"));
 
     // 보스 해금 확인
-    if (A7GameInstance->IsBossUnlocked())
+    if (Instance->IsBossUnlocked())
     {
-        UE_LOG(LogTemp,Warning,TEXT("[A7] Boss Unlocked!"));
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Boss Unlocked!"));
     }
 }
 
@@ -157,20 +117,15 @@ void AA7GameMode::ResetStage()
     AA7GameState* State = GetA7GameState();
 
     if (!State)
-    AA7GameState* A7GameState = GetA7GameState();
-
-    if (!A7GameState)
     {
-        UE_LOG(LogTemp,Error,TEXT("[A7] GameState Not Found"));
+        UE_LOG(LogTemp, Error, TEXT("[A7] GameState Not Found"));
         return;
     }
 
     State->ResetGamePhase();
     State->ResetStageProgress();
-    A7GameState->ResetGamePhase();
-    A7GameState->ResetStageProgress();
 
-    UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Reset"));
+    UE_LOG(LogTemp, Warning, TEXT("[A7] Stage Reset"));
 }
 
 void AA7GameMode::UpdateStageProgress(float NewProgress)
@@ -219,30 +174,6 @@ void AA7GameMode::UpdateStageProgress(float NewProgress)
 
     // 80% 도달 시 스킬 강화 가능 처리
     CheckSkillUpgradeAvailability();
-    AA7GameState* A7GameState = GetA7GameState();
-
-    if (!A7GameState)
-    {
-        UE_LOG(LogTemp, Error, TEXT("[A7] GameState Not Found"));
-        return;
-    }
-
-    // Playing 상태에서만 진행률 업데이트
-    if (A7GameState->GetGamePhase() != EA7GamePhase::Playing)
-    {
-        UE_LOG(LogTemp, Warning,
-            TEXT("[A7] Cannot Update Progress: Not Playing"));
-        return;
-    }
-
-    // 진행률 저장
-    A7GameState->SetStageProgress(NewProgress);
-
-    // 클리어 조건 충족 시 자동 클리어
-    if (IsStageClearConditionMet())
-    {
-        ClearStage();
-    }
 }
 
 bool AA7GameMode::IsStageClearConditionMet() const
@@ -303,15 +234,13 @@ void AA7GameMode::StartBossStage()
 
     if (CurrentStage != EA7StageType::Boss)
     {
-        UE_LOG(LogTemp, Warning,
-            TEXT("[A7] Not A Boss Stage"));
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Not A Boss Stage"));
         return;
     }
 
     if (!CanEnterBossStage())
     {
-        UE_LOG(LogTemp, Warning,
-            TEXT("[A7] Boss Stage Locked"));
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Boss Stage Locked"));
         return;
     }
 
@@ -322,8 +251,7 @@ void AA7GameMode::StartBossStage()
 
     State->SetGamePhase(EA7GamePhase::Playing);
 
-    UE_LOG(LogTemp, Warning,
-        TEXT("[A7] Boss Stage Started"));
+    UE_LOG(LogTemp,Warning,TEXT("[A7] Boss Stage Started"));
 }
 
 void AA7GameMode::ClearBossStage()
@@ -338,15 +266,13 @@ void AA7GameMode::ClearBossStage()
 
     if (CurrentStage != EA7StageType::Boss)
     {
-        UE_LOG(LogTemp, Warning,
-            TEXT("[A7] Cannot Clear: Not Boss Stage"));
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Cannot Clear: Not Boss Stage"));
         return;
     }
 
     if (State->GetGamePhase() != EA7GamePhase::Playing)
     {
-        UE_LOG(LogTemp, Warning,
-            TEXT("[A7] Cannot Clear: Boss Not Playing"));
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Cannot Clear: Boss Not Playing"));
         return;
     }
 
@@ -361,15 +287,6 @@ void AA7GameMode::ClearBossStage()
     {
         State->SetGamePhase(EA7GamePhase::Cleared);
 
-        UE_LOG(LogTemp, Warning,
-            TEXT("[A7] Final Game Completed"));
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Final Game Completed"));
     }
-    const AA7GameState* A7GameState = GetA7GameState();
-
-    if (!A7GameState)
-    {
-        return false;
-    }
-
-    return A7GameState->GetStageProgress() >= RequiredProgress;
 }
