@@ -7,14 +7,12 @@
 UENUM(BlueprintType)
 enum class EMonsterState : uint8
 {
-	//순찰 
 	Patrol,
-	//경계 
 	Alert,
-	//공격 대기
 	AttackWait
 };
 
+UCLASS()
 class PROJECT7_API AMonsterBase : public ACharacter
 {
 	GENERATED_BODY()
@@ -36,25 +34,25 @@ protected:
 protected:
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float PatrolRadius = 1000.f;// 순찰하는 반경
+	float PatrolRadius = 1000.f;
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float DetectRang = 800.f;// 플레이어 발견 반경
+	float DetectRang = 800.f;
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float LoseRange = 1200.f;// 플레이어를 놓치는 반경
+	float LoseRange = 1200.f;
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float PatrolWaitTime = 2.f;// 위치 이동후 딜레이 시간
+	float PatrolWaitTime = 2.f;
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float PatrolSpeed = 200.f;// 순찰하는 속도
+	float PatrolSpeed = 200.f;
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float ChaseSpeed = 450.f;// 플레이어를 쫒아오는 속도
+	float ChaseSpeed = 450.f;
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	bool bDrawDebug = true; // 범위 디버그용
+	bool bDrawDebug = true;
 
 private:
 
