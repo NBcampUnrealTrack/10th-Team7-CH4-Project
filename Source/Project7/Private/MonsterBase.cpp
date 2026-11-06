@@ -1,4 +1,4 @@
-#include "MonsterBase.h"
+ï»¿#include "MonsterBase.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -11,16 +11,16 @@
  
 AMonsterBase::AMonsterBase()
 {
-	// AI °»½ÅÀº Å¸ÀÌ¸Ó·Î Ã³¸®ÇÏ¹Ç·Î Tick Àº ÇÊ¿ä ¾øÀ½
+	// AI ê°±ì‹ ì€ íƒ€ì´ë¨¸ë¡œ ì²˜ë¦¬í•˜ë¯€ë¡œ Tick ì€ í•„ìš” ì—†ìŒ
 	PrimaryActorTick.bCanEverTick = false;
  
-	// ·¹º§¿¡ ¹èÄ¡ÇÏ°Å³ª ½ºÆùÇßÀ» ¶§ AI ÄÁÆ®·Ñ·¯°¡ ÀÚµ¿À¸·Î ºÎÂøµÊ
+	// ë ˆë²¨ì— ë°°ì¹˜í•˜ê±°ë‚˜ ìŠ¤í°í–ˆì„ ë•Œ AI ì»¨íŠ¸ë¡¤ëŸ¬ê°€ ìë™ìœ¼ë¡œ ë¶€ì°©ë¨
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
  
 	bUseControllerRotationYaw = false;
  
 	UCharacterMovementComponent* MoveComp = GetCharacterMovement();
-	// ÀÌµ¿ ¹æÇâÀ¸·Î ¸öÀ» ÀÚ¿¬½º·´°Ô È¸Àü
+	// ì´ë™ ë°©í–¥ìœ¼ë¡œ ëª¸ì„ ìì—°ìŠ¤ëŸ½ê²Œ íšŒì „
 	MoveComp->bOrientRotationToMovement = true;
 	MoveComp->RotationRate = FRotator(0.f, 540.f, 0.f);
 	MoveComp->MaxWalkSpeed = PatrolSpeed;
@@ -35,7 +35,7 @@ void AMonsterBase::BeginPlay()
 	State = EMonsterState::Patrol;
 	SetMoveSpeed(PatrolSpeed);
  
-	// ¸ó½ºÅÍ°¡ ¿©·¯ ¸¶¸®¿©µµ °°Àº ÇÁ·¹ÀÓ¿¡ ¸ô¸®Áö ¾Êµµ·Ï Ã¹ È£ÃâÀ» ·£´ıÇÏ°Ô ºĞ»ê
+	// ëª¬ìŠ¤í„°ê°€ ì—¬ëŸ¬ ë§ˆë¦¬ì—¬ë„ ê°™ì€ í”„ë ˆì„ì— ëª°ë¦¬ì§€ ì•Šë„ë¡ ì²« í˜¸ì¶œì„ ëœë¤í•˜ê²Œ ë¶„ì‚°
 	GetWorldTimerManager().SetTimer(
 		AITimerHandle, this, &AMonsterBase::UpdateAI,
 		AIUpdateInterval, true, FMath::FRandRange(0.f, AIUpdateInterval));
@@ -60,14 +60,14 @@ void AMonsterBase::UpdateAI()
 	{
 	case EMonsterState::Patrol:
 	{
-		// ÇÃ·¹ÀÌ¾î ¹ß°ß
+		// í”Œë ˆì´ì–´ ë°œê²¬
 		if (Player && Distance <= DetectRange)
 		{
 			EnterAlert();
 			break;
 		}
  
-		// ¸ñÀûÁö¿¡ µµÂø(¶Ç´Â ÀÌµ¿ ½ÇÆĞ)ÇØ¼­ ¸ØÃá »óÅÂ¸é Àá½Ã ´ë±â ÈÄ ´ÙÀ½ ÁöÁ¡À¸·Î
+		// ëª©ì ì§€ì— ë„ì°©(ë˜ëŠ” ì´ë™ ì‹¤íŒ¨)í•´ì„œ ë©ˆì¶˜ ìƒíƒœë©´ ì ì‹œ ëŒ€ê¸° í›„ ë‹¤ìŒ ì§€ì ìœ¼ë¡œ
 		AAIController* AICon = Cast<AAIController>(GetController());
 		if (!bWaiting && AICon && AICon->GetMoveStatus() == EPathFollowingStatus::Idle)
 		{
@@ -80,21 +80,21 @@ void AMonsterBase::UpdateAI()
  
 	case EMonsterState::Alert:
 	{
-		// ÇÃ·¹ÀÌ¾î¸¦ ³õÄ§
+		// í”Œë ˆì´ì–´ë¥¼ ë†“ì¹¨
 		if (!Player || Distance > LoseRange)
 		{
 			ReturnToPatrol();
 			break;
 		}
  
-		// °ø°İ »ç°Å¸® µµ´Ş
+		// ê³µê²© ì‚¬ê±°ë¦¬ ë„ë‹¬
 		if (Distance <= AttackRange)
 		{
 			EnterAttackWait();
 			break;
 		}
  
-		// °è¼Ó ÃßÀû
+		// ê³„ì† ì¶”ì 
 		if (AAIController* AICon = Cast<AAIController>(GetController()))
 		{
 			AICon->MoveToActor(Player, AttackRange * 0.8f);
@@ -110,20 +110,20 @@ void AMonsterBase::UpdateAI()
 			break;
 		}
  
-		// ÇÃ·¹ÀÌ¾î°¡ »ç°Å¸® ¹ÛÀ¸·Î ¹ş¾î³ª¸é ´Ù½Ã ÃßÀû (¶³¸² ¹æÁö·Î ¿©À¯ 20%)
+		// í”Œë ˆì´ì–´ê°€ ì‚¬ê±°ë¦¬ ë°–ìœ¼ë¡œ ë²—ì–´ë‚˜ë©´ ë‹¤ì‹œ ì¶”ì  (ë–¨ë¦¼ ë°©ì§€ë¡œ ì—¬ìœ  20%)
 		if (Distance > AttackRange * 1.2f)
 		{
 			EnterAlert();
 			break;
 		}
  
-		// ÇÃ·¹ÀÌ¾î ÂÊÀ» ¹Ù¶óº¸±â
+		// í”Œë ˆì´ì–´ ìª½ì„ ë°”ë¼ë³´ê¸°
 		FRotator Look = (Player->GetActorLocation() - GetActorLocation()).Rotation();
 		Look.Pitch = 0.f;
 		Look.Roll = 0.f;
 		SetActorRotation(Look);
  
-		// TODO: ¿©±â¼­ °ø°İ ÄğÅ¸ÀÓ Ã¼Å© ÈÄ °ø°İ ½ÇÇà
+		// TODO: ì—¬ê¸°ì„œ ê³µê²© ì¿¨íƒ€ì„ ì²´í¬ í›„ ê³µê²© ì‹¤í–‰
 		break;
 	}
  
@@ -141,7 +141,7 @@ void AMonsterBase::MoveRandomPoint()
 		return;
 	}
  
-	// ½ºÆù À§Ä¡(HomeLocation) ±âÁØ ¹İ°æ ¾È¿¡¼­ ÀÌµ¿ °¡´ÉÇÑ ·£´ı ÁöÁ¡ Ã£±â
+	// ìŠ¤í° ìœ„ì¹˜(HomeLocation) ê¸°ì¤€ ë°˜ê²½ ì•ˆì—ì„œ ì´ë™ ê°€ëŠ¥í•œ ëœë¤ ì§€ì  ì°¾ê¸°
 	FNavLocation Result;
 	if (NavSys->GetRandomReachablePointInRadius(HomeLocation, PatrolRadius, Result))
 	{
@@ -236,7 +236,7 @@ float AMonsterBase::TakeDamage(float DamageAmount, FDamageEvent const& DamageEve
 	}
 	else if (State == EMonsterState::Patrol)
 	{
-		// ¼øÂû Áß ¸ÂÀ¸¸é ¹Ù·Î °æ°è »óÅÂ·Î
+		// ìˆœì°° ì¤‘ ë§ìœ¼ë©´ ë°”ë¡œ ê²½ê³„ ìƒíƒœë¡œ
 		EnterAlert();
 	}
  
@@ -261,7 +261,7 @@ void AMonsterBase::Die()
  
 	OnDeath.Broadcast(this);
  
-	// TODO: »ç¸Á ¾Ö´Ï¸ŞÀÌ¼Ç / ·¡±×µ¹ / ¾ÆÀÌÅÛ µå·Ó µî
+	// TODO: ì‚¬ë§ ì• ë‹ˆë©”ì´ì…˜ / ë˜ê·¸ëŒ / ì•„ì´í…œ ë“œë¡­ ë“±
 	SetLifeSpan(DeadLifeSpan);
 }
  
@@ -279,13 +279,13 @@ void AMonsterBase::DrawDebugRanges() const
 	const FVector AxisX(1.f, 0.f, 0.f);
 	const FVector AxisY(0.f, 1.f, 0.f);
  
-	// ¼øÂû ¹İ°æ (È¨ À§Ä¡ ±âÁØ) - ÆÄ¶û
+	// ìˆœì°° ë°˜ê²½ (í™ˆ ìœ„ì¹˜ ê¸°ì¤€) - íŒŒë‘
 	DrawDebugCircle(World, HomeLocation, PatrolRadius, 48, FColor::Blue, false, Life, 0, 3.f, AxisX, AxisY, false);
-	// ¹ß°ß ¹İ°æ - ³ë¶û
+	// ë°œê²¬ ë°˜ê²½ - ë…¸ë‘
 	DrawDebugCircle(World, Pos, DetectRange, 48, FColor::Yellow, false, Life, 0, 3.f, AxisX, AxisY, false);
-	// ³õÄ¡´Â ¹İ°æ - »¡°­
+	// ë†“ì¹˜ëŠ” ë°˜ê²½ - ë¹¨ê°•
 	DrawDebugCircle(World, Pos, LoseRange, 48, FColor::Red, false, Life, 0, 3.f, AxisX, AxisY, false);
-	// °ø°İ ¹İ°æ - ÁÖÈ²
+	// ê³µê²© ë°˜ê²½ - ì£¼í™©
 	DrawDebugCircle(World, Pos, AttackRange, 32, FColor::Orange, false, Life, 0, 3.f, AxisX, AxisY, false);
 #endif
 }
