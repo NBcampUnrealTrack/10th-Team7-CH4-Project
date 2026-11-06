@@ -17,6 +17,7 @@ enum class EA7StageType : uint8
     StageA UMETA(DisplayName = "Stage A"),
     StageB UMETA(DisplayName = "Stage B"),
     Boss UMETA(DisplayName = "Boss")
+    StageB UMETA(DisplayName = "Stage B")
 };
 
 
@@ -37,6 +38,7 @@ public:
     EA7StageType CurrentStage = EA7StageType::None;
 
     // 도감 클리어 기준 (0~100)
+    // 스테이지 클리어 기준 (0~100)
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly,
         Category = "A7|Progress",
         meta = (ClampMin = "0.0", ClampMax = "100.0"))
