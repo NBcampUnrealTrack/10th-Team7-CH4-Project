@@ -9,17 +9,17 @@ class AMonsterBase;
 UENUM(BlueprintType)
 enum class EMonsterState : uint8
 {
-	// ¼øÂû
+	// ï¿½ï¿½ï¿½ï¿½
 	Patrol,
-	// °æ°è (ÇÃ·¹ÀÌ¾î ¹ß°ß ÈÄ ÃßÀû)
+	// ï¿½ï¿½ï¿½ (ï¿½Ã·ï¿½ï¿½Ì¾ï¿½ ï¿½ß°ï¿½ ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½)
 	Alert,
-	// °ø°Ý ´ë±â (°ø°Ý »ç°Å¸® ¾È)
+	// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ (ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½Å¸ï¿½ ï¿½ï¿½)
 	AttackWait,
-	// »ç¸Á
+	// ï¿½ï¿½ï¿½
 	Dead
 };
 
-// °ø°Ý ´ë±â Áß ÀÌµ¿ ¹æÇâ (ÃßÈÄ ½ºÆ®·¹ÀÌÇÁ ÀÌµ¿ ±¸Çö ½Ã »ç¿ë)
+// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ ï¿½ï¿½ ï¿½Ìµï¿½ ï¿½ï¿½ï¿½ï¿½ (ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½Æ®ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ìµï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ ï¿½ï¿½ï¿½)
 UENUM(BlueprintType)
 enum class EStrafeDir : uint8
 {
@@ -29,9 +29,9 @@ enum class EStrafeDir : uint8
 	Right
 };
 
-// HP°¡ º¯ÇÒ ¶§ (UI Ã¼·Â¹Ù ¿¬µ¿¿ë)
+// HPï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ (UI Ã¼ï¿½Â¹ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½)
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnMonsterHPChanged, float, CurrentHP, float, MaxHP);
-// »ç¸ÁÇßÀ» ¶§
+// ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMonsterDeath, AMonsterBase*, Monster);
 
 UCLASS()
@@ -43,7 +43,7 @@ public:
 
 	AMonsterBase();
 
-	// µ¥¹ÌÁö Ã³¸® (UGameplayStatics::ApplyDamage ·Î µé¾î¿È)
+	// ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ Ã³ï¿½ï¿½ (UGameplayStatics::ApplyDamage ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½)
 	virtual float TakeDamage(float DamageAmount, struct FDamageEvent const& DamageEvent,
 		class AController* EventInstigator, AActor* DamageCauser) override;
 
@@ -69,30 +69,30 @@ protected:
 
 	virtual void BeginPlay() override;
 
-	// AI °»½Å (Å¸ÀÌ¸Ó·Î ÁÖ±âÀû È£Ãâ)
+	// AI ï¿½ï¿½ï¿½ï¿½ (Å¸ï¿½Ì¸Ó·ï¿½ ï¿½Ö±ï¿½ï¿½ï¿½ È£ï¿½ï¿½)
 	void UpdateAI();
 
-	// È¨ À§Ä¡ ÁÖº¯ÀÇ ·£´ý ÁöÁ¡À¸·Î ÀÌµ¿
+	// È¨ ï¿½ï¿½Ä¡ ï¿½Öºï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ìµï¿½
 	void MoveRandomPoint();
 
-	// °¡Àå °¡±î¿î ÇÃ·¹ÀÌ¾î Ã£±â (¾øÀ¸¸é nullptr, OutDistance ´Â ÃÖ´ë°ª)
+	// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ã·ï¿½ï¿½Ì¾ï¿½ Ã£ï¿½ï¿½ (ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ nullptr, OutDistance ï¿½ï¿½ ï¿½Ö´ë°ª)
 	APawn* FindNearestPlayer(float& OutDistance) const;
 
-	// »óÅÂ ÀüÈ¯ ÇïÆÛ
+	// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½È¯ ï¿½ï¿½ï¿½ï¿½
 	void EnterAlert();
 	void EnterAttackWait();
 	void ReturnToPatrol();
 
-	// ¼øÂû ´ë±â ³¡³ª¸é ´ÙÀ½ ÁöÁ¡À¸·Î ÀÌµ¿
+	// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ìµï¿½
 	void OnPatrolWaitFinished();
 
-	// »ç¸Á Ã³¸®
+	// ï¿½ï¿½ï¿½ Ã³ï¿½ï¿½
 	virtual void Die();
 
-	// ¹üÀ§ µð¹ö±× Ç¥½Ã
+	// ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ Ç¥ï¿½ï¿½
 	void DrawDebugRanges() const;
 
-	// ÀÌµ¿ ¼Óµµ º¯°æ
+	// ï¿½Ìµï¿½ ï¿½Óµï¿½ ï¿½ï¿½ï¿½ï¿½
 	void SetMoveSpeed(float NewSpeed);
 
 protected:
@@ -100,31 +100,31 @@ protected:
 	/* ---------------- AI ---------------- */
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float PatrolRadius = 1000.f; // ¼øÂûÇÏ´Â ¹Ý°æ (½ºÆù À§Ä¡ ±âÁØ)
+	float PatrolRadius = 1000.f; // ï¿½ï¿½ï¿½ï¿½ï¿½Ï´ï¿½ ï¿½Ý°ï¿½ (ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½Ä¡ ï¿½ï¿½ï¿½ï¿½)
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float DetectRange = 800.f; // ÇÃ·¹ÀÌ¾î ¹ß°ß ¹Ý°æ
+	float DetectRange = 800.f; // ï¿½Ã·ï¿½ï¿½Ì¾ï¿½ ï¿½ß°ï¿½ ï¿½Ý°ï¿½
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float LoseRange = 1200.f; // ÇÃ·¹ÀÌ¾î¸¦ ³õÄ¡´Â ¹Ý°æ (DetectRange º¸´Ù Å©°Ô)
+	float LoseRange = 1200.f; // ï¿½Ã·ï¿½ï¿½Ì¾î¸¦ ï¿½ï¿½Ä¡ï¿½ï¿½ ï¿½Ý°ï¿½ (DetectRange ï¿½ï¿½ï¿½ï¿½ Å©ï¿½ï¿½)
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float AttackRange = 150.f; // °ø°Ý ´ë±â·Î ÀüÈ¯µÇ´Â ¹Ý°æ
+	float AttackRange = 150.f; // ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ ï¿½ï¿½È¯ï¿½Ç´ï¿½ ï¿½Ý°ï¿½
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float PatrolWaitTime = 2.f; // À§Ä¡ ÀÌµ¿ ÈÄ µô·¹ÀÌ ½Ã°£
+	float PatrolWaitTime = 2.f; // ï¿½ï¿½Ä¡ ï¿½Ìµï¿½ ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ã°ï¿½
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float PatrolSpeed = 200.f; // ¼øÂûÇÏ´Â ¼Óµµ
+	float PatrolSpeed = 200.f; // ï¿½ï¿½ï¿½ï¿½ï¿½Ï´ï¿½ ï¿½Óµï¿½
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float ChaseSpeed = 450.f; // ÇÃ·¹ÀÌ¾î¸¦ ÂÑ¾Æ¿À´Â ¼Óµµ
+	float ChaseSpeed = 450.f; // ï¿½Ã·ï¿½ï¿½Ì¾î¸¦ ï¿½Ñ¾Æ¿ï¿½ï¿½ï¿½ ï¿½Óµï¿½
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	float AIUpdateInterval = 0.2f; // AI °»½Å ÁÖ±â(ÃÊ)
+	float AIUpdateInterval = 0.2f; // AI ï¿½ï¿½ï¿½ï¿½ ï¿½Ö±ï¿½(ï¿½ï¿½)
 
 	UPROPERTY(EditAnywhere, Category = "AI")
-	bool bDrawDebug = true; // ¹üÀ§ µð¹ö±×¿ë
+	bool bDrawDebug = true;
 
 	/* ---------------- HP ---------------- */
 
@@ -135,7 +135,7 @@ protected:
 	float CurrentHP = 100.f;
 
 	UPROPERTY(EditAnywhere, Category = "Monster|HP")
-	float DeadLifeSpan = 5.f; // »ç¸Á ÈÄ »ç¶óÁö±â±îÁö ½Ã°£
+	float DeadLifeSpan = 5.f; // ï¿½ï¿½ï¿½ ï¿½ï¿½ ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ ï¿½Ã°ï¿½
 
 private:
 
