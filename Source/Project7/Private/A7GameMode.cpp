@@ -31,6 +31,9 @@ UA7GameInstance* AA7GameMode::GetA7GameInstance() const
 
 void AA7GameMode::StartStage()
 {
+    AA7GameState* State = GetA7GameState();
+
+    if (!State)
     AA7GameState* A7GameState = GetA7GameState();
 
     if (!A7GameState)
@@ -45,6 +48,13 @@ void AA7GameMode::StartStage()
         return;
     }
 
+    if (State->GetGamePhase() == EA7GamePhase::Cleared)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Already Cleared"));
+        return;
+    }
+
+    State->SetGamePhase(EA7GamePhase::Playing);
     if (A7GameState->GetGamePhase() == EA7GamePhase::Cleared)
     {
         UE_LOG(LogTemp, Warning, TEXT("[A7] Stage Already Cleared"));
@@ -58,6 +68,10 @@ void AA7GameMode::StartStage()
 
 void AA7GameMode::ClearStage()
 {
+    AA7GameState* State = GetA7GameState();
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!State || !Instance)
     AA7GameState* A7GameState = GetA7GameState();
     UA7GameInstance* A7GameInstance = GetA7GameInstance();
 
@@ -67,6 +81,39 @@ void AA7GameMode::ClearStage()
         return;
     }
 
+    // Playing 상태에서만 클리어 처리
+    if (State->GetGamePhase() != EA7GamePhase::Playing)
+    {
+        return;
+    }
+
+    // 도감 80% 이상인지 확인
+    if (!IsStageClearConditionMet())
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Clear Progress Not Reached"));
+        return;
+    }
+
+    switch (CurrentStage)
+    {
+    case EA7StageType::StageA:
+        Instance->CompleteStageA();
+        break;
+
+    case EA7StageType::StageB:
+        Instance->CompleteStageB();
+        break;
+
+    default:
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Invalid Stage"));
+        return;
+    }
+
+    State->SetGamePhase(EA7GamePhase::Cleared);
+
+    UE_LOG(LogTemp,Warning,TEXT("[A7] Stage Cleared Successfully"));
+
+    if (Instance->IsBossUnlocked())
     // Playing 상태에서만 클리어 가능
     if (A7GameState->GetGamePhase() != EA7GamePhase::Playing)
     {
@@ -107,6 +154,9 @@ void AA7GameMode::ClearStage()
 
 void AA7GameMode::ResetStage()
 {
+    AA7GameState* State = GetA7GameState();
+
+    if (!State)
     AA7GameState* A7GameState = GetA7GameState();
 
     if (!A7GameState)
@@ -115,6 +165,8 @@ void AA7GameMode::ResetStage()
         return;
     }
 
+    State->ResetGamePhase();
+    State->ResetStageProgress();
     A7GameState->ResetGamePhase();
     A7GameState->ResetStageProgress();
 
@@ -123,6 +175,50 @@ void AA7GameMode::ResetStage()
 
 void AA7GameMode::UpdateStageProgress(float NewProgress)
 {
+    AA7GameState* State = GetA7GameState();
+
+    if (!State)
+    {
+        return;
+    }
+
+    if (CurrentStage == EA7StageType::None || CurrentStage == EA7StageType::Boss)
+    {
+        return;
+    }
+
+    const EA7GamePhase Phase = State->GetGamePhase();
+
+    // Playing 또는 Cleared 상태에서 진행률 갱신
+    if (Phase != EA7GamePhase::Playing &&
+        Phase != EA7GamePhase::Cleared)
+    {
+        return;
+    }
+
+    // 0~100 범위로 제한
+    const float ClampedProgress = FMath::Clamp(
+        NewProgress,
+        0.0f,
+        100.0f
+    );
+
+    // 기존 진행률보다 낮아지지 않도록 처리
+    const float FinalProgress = FMath::Max(
+        State->GetStageProgress(),
+        ClampedProgress
+    );
+
+    State->SetStageProgress(FinalProgress);
+
+    // 80% 도달 시 클리어
+    if (Phase == EA7GamePhase::Playing && IsStageClearConditionMet())
+    {
+        ClearStage();
+    }
+
+    // 80% 도달 시 스킬 강화 가능 처리
+    CheckSkillUpgradeAvailability();
     AA7GameState* A7GameState = GetA7GameState();
 
     if (!A7GameState)
@@ -151,6 +247,123 @@ void AA7GameMode::UpdateStageProgress(float NewProgress)
 
 bool AA7GameMode::IsStageClearConditionMet() const
 {
+    const AA7GameState* State = GetA7GameState();
+
+    return State && State->GetStageProgress() >= RequiredProgress;
+}
+
+bool AA7GameMode::IsSkillUpgradeConditionMet() const
+{
+    const AA7GameState* State = GetA7GameState();
+
+    return State && State->GetStageProgress() >= SkillUpgradeRequiredProgress;
+}
+
+void AA7GameMode::CheckSkillUpgradeAvailability()
+{
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!Instance || !IsSkillUpgradeConditionMet())
+    {
+        return;
+    }
+
+    switch (CurrentStage)
+    {
+    case EA7StageType::StageA:
+
+        Instance->EnableStageASkillUpgrade();
+        break;
+
+    case EA7StageType::StageB:
+
+        Instance->EnableStageBSkillUpgrade();
+        break;
+
+    default:
+        break;
+    }
+}
+
+bool AA7GameMode::CanEnterBossStage() const
+{
+    const UA7GameInstance* Instance = GetA7GameInstance();
+
+    return Instance && Instance->IsBossUnlocked();
+}
+
+void AA7GameMode::StartBossStage()
+{
+    AA7GameState* State = GetA7GameState();
+
+    if (!State)
+    {
+        return;
+    }
+
+    if (CurrentStage != EA7StageType::Boss)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Not A Boss Stage"));
+        return;
+    }
+
+    if (!CanEnterBossStage())
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Boss Stage Locked"));
+        return;
+    }
+
+    if (State->GetGamePhase() == EA7GamePhase::Cleared)
+    {
+        return;
+    }
+
+    State->SetGamePhase(EA7GamePhase::Playing);
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Boss Stage Started"));
+}
+
+void AA7GameMode::ClearBossStage()
+{
+    AA7GameState* State = GetA7GameState();
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!State || !Instance)
+    {
+        return;
+    }
+
+    if (CurrentStage != EA7StageType::Boss)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Cannot Clear: Not Boss Stage"));
+        return;
+    }
+
+    if (State->GetGamePhase() != EA7GamePhase::Playing)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Cannot Clear: Boss Not Playing"));
+        return;
+    }
+
+    if (!CanEnterBossStage())
+    {
+        return;
+    }
+
+    Instance->CompleteFinalBoss();
+
+    if (Instance->IsGameCompleted())
+    {
+        State->SetGamePhase(EA7GamePhase::Cleared);
+
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7] Final Game Completed"));
+    }
     const AA7GameState* A7GameState = GetA7GameState();
 
     if (!A7GameState)

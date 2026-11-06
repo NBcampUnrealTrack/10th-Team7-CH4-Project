@@ -1,0 +1,36 @@
+// A7SaveGame.h
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "GameFramework/SaveGame.h"
+#include "A7SaveGame.generated.h"
+
+/**
+ * 
+ */
+UCLASS()
+class PROJECT7_API UA7SaveGame : public USaveGame
+{
+	GENERATED_BODY()
+	
+public:
+
+    // 스테이지 클리어 기록
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
+    bool bStageACleared = false;
+
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
+    bool bStageBCleared = false;
+
+    // 최종 보스 클리어 기록
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
+    bool bFinalCleared = false;
+
+    // 스킬 강화 가능 여부
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
+    bool bStageASkillUpgradeAvailable = false;
+
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
+    bool bStageBSkillUpgradeAvailable = false;
+};
