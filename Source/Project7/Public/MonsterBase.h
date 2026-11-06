@@ -15,6 +15,7 @@ enum class EMonsterState : uint8
 	AttackWait
 };
 
+UCLASS()
 class PROJECT7_API AMonsterBase : public ACharacter
 {
 	GENERATED_BODY()
