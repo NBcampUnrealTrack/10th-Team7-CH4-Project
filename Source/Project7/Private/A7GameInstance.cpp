@@ -15,6 +15,10 @@ void UA7GameInstance::StartNewGame()
     bStageASkillUpgradeAvailable = false;
     bStageBSkillUpgradeAvailable = false;
 
+    // 새 게임 시작 시 도감 진행률 초기화
+    StageAProgress = 0.0f;
+    StageBProgress = 0.0f;
+
     UE_LOG(LogTemp,Warning,TEXT("[A7] New Game Started"));
 
     PrintGameProgress();
@@ -117,6 +121,62 @@ bool UA7GameInstance::IsStageBSkillUpgradeAvailable() const
     return bStageBSkillUpgradeAvailable;
 }
 
+// Stage A 도감 진행률 기록
+void UA7GameInstance::SetStageAProgress(float NewProgress)
+{
+    // NaN, 무한대 등의 잘못된 값 방지
+    if (!FMath::IsFinite(NewProgress))
+    {
+        return;
+    }
+
+    // 0~100 범위 제한
+    const float ClampedProgress =
+        FMath::Clamp(NewProgress, 0.0f, 100.0f);
+
+    // 기존 진행률보다 낮아지지 않도록 처리
+    const float FinalProgress =
+        FMath::Max(StageAProgress, ClampedProgress);
+
+    if (FMath::IsNearlyEqual(StageAProgress, FinalProgress))
+    {
+        return;
+    }
+
+    StageAProgress = FinalProgress;
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Stage A Progress: %.1f%%"),
+        StageAProgress);
+}
+
+    // Stage B 도감 진행률 기록
+void UA7GameInstance::SetStageBProgress(float NewProgress)
+{
+    if (!FMath::IsFinite(NewProgress))
+    {
+        return;
+    }
+
+    const float ClampedProgress =
+        FMath::Clamp(NewProgress, 0.0f, 100.0f);
+
+    const float FinalProgress =
+        FMath::Max(StageBProgress, ClampedProgress);
+
+    if (FMath::IsNearlyEqual(StageBProgress, FinalProgress))
+    {
+        return;
+    }
+
+    StageBProgress = FinalProgress;
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Stage B Progress: %.1f%%"),
+        StageBProgress);
+}
+
+
 bool UA7GameInstance::SaveGameData()
 {
     UA7SaveGame* SaveObject = Cast<UA7SaveGame>(
@@ -141,6 +201,10 @@ bool UA7GameInstance::SaveGameData()
 
     SaveObject->bStageBSkillUpgradeAvailable =
         bStageBSkillUpgradeAvailable;
+
+    // Stage A/B 진행률 저장
+    SaveObject->StageAProgress = StageAProgress;
+    SaveObject->StageBProgress = StageBProgress;
 
     // 저장 파일에 기록
     const bool bSuccess =
@@ -197,6 +261,13 @@ bool UA7GameInstance::LoadGameData()
     bStageBSkillUpgradeAvailable =
         SaveObject->bStageBSkillUpgradeAvailable;
 
+    // Stage A/B 진행률 복원
+    StageAProgress = FMath::Clamp(
+        SaveObject->StageAProgress, 0.0f, 100.0f);
+
+    StageBProgress = FMath::Clamp(
+        SaveObject->StageBProgress, 0.0f, 100.0f);
+
     UE_LOG(LogTemp,Warning,TEXT("[A7] Game Loaded Successfully"));
 
     PrintGameProgress();
@@ -211,7 +282,6 @@ bool UA7GameInstance::DoesSaveExist() const
         SaveUserIndex
     );
 }
-
 
 void UA7GameInstance::PrintGameProgress() const
 {
@@ -230,6 +300,13 @@ void UA7GameInstance::PrintGameProgress() const
         ? TEXT("Available") : TEXT("Locked"),
         bStageBSkillUpgradeAvailable
         ? TEXT("Available") : TEXT("Locked")
+    );
+
+    // Stage A/B 도감 진행률 출력
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Encyclopedia A: %.1f%% | B: %.1f%%"),
+        StageAProgress,
+        StageBProgress
     );
 
 
