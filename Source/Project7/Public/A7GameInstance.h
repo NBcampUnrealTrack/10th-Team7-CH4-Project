@@ -89,6 +89,23 @@ public:
     UPROPERTY(BlueprintReadOnly, Category = "A7|Skill")
     bool bStageBSkillUpgradeAvailable = false;
 
+    // Stage A 도감 진행률 (0~100)
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Progress")
+    float StageAProgress = 0.0f;
+
+    // Stage B 도감 진행률 (0~100)
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Progress")
+    float StageBProgress = 0.0f;
+
+    // Stage A 진행률 기록
+    UFUNCTION(BlueprintCallable, Category = "A7|Progress")
+    void SetStageAProgress(float NewProgress);
+
+    // Stage B 진행률 기록
+    UFUNCTION(BlueprintCallable, Category = "A7|Progress")
+    void SetStageBProgress(float NewProgress);
+
+
 private:
 
     // 저장 슬롯 이름
