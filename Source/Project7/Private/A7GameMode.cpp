@@ -14,8 +14,26 @@ void AA7GameMode::BeginPlay()
 {
     Super::BeginPlay();
 
-    UE_LOG(LogTemp, Warning, TEXT("[A7] GameMode BeginPlay"));
+    UE_LOG(LogTemp,Warning,TEXT("[A7] GameMode BeginPlay"));
 
+    AA7GameState* State = GetA7GameState();
+
+    // GameState가 없으면 초기화할 수 없음
+    if (!State)
+    {
+        UE_LOG(LogTemp,Error,TEXT("[A7] BeginPlay Failed: GameState Not Found"));
+        return;
+    }
+
+    // 이미 스테이지가 시작되었거나 클리어되었다면
+    // BeginPlay에서 진행 상태를 초기화하지 않음
+    if (State->GetGamePhase() != EA7GamePhase::Waiting)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] BeginPlay Reset Skipped: Stage Already Started"));
+        return;
+    }
+
+    // 아직 시작하지 않은 스테이지만 초기화
     ResetStage();
 }
 
