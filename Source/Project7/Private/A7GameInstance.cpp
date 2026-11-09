@@ -15,6 +15,10 @@ void UA7GameInstance::StartNewGame()
     bStageASkillUpgradeAvailable = false;
     bStageBSkillUpgradeAvailable = false;
 
+    // 새 게임 시작 시 스킬 강화 획득 기록 초기화
+    bStageASkillUpgradeAcquired = false;
+    bStageBSkillUpgradeAcquired = false;
+
     // 새 게임 시작 시 도감 진행률 초기화
     StageAProgress = 0.0f;
     StageBProgress = 0.0f;
@@ -145,8 +149,7 @@ void UA7GameInstance::SetStageAProgress(float NewProgress)
 
     StageAProgress = FinalProgress;
 
-    UE_LOG(LogTemp, Warning,
-        TEXT("[A7] Stage A Progress: %.1f%%"),
+    UE_LOG(LogTemp, Warning,TEXT("[A7] Stage A Progress: %.1f%%"),
         StageAProgress);
 }
 
@@ -171,8 +174,7 @@ void UA7GameInstance::SetStageBProgress(float NewProgress)
 
     StageBProgress = FinalProgress;
 
-    UE_LOG(LogTemp, Warning,
-        TEXT("[A7] Stage B Progress: %.1f%%"),
+    UE_LOG(LogTemp, Warning,TEXT("[A7] Stage B Progress: %.1f%%"),
         StageBProgress);
 }
 
@@ -206,6 +208,13 @@ bool UA7GameInstance::SaveGameData()
     SaveObject->StageAProgress = StageAProgress;
     SaveObject->StageBProgress = StageBProgress;
 
+    // Stage A/B 스킬 강화 획득 기록 저장
+    SaveObject->bStageASkillUpgradeAcquired =
+        bStageASkillUpgradeAcquired;
+
+    SaveObject->bStageBSkillUpgradeAcquired =
+        bStageBSkillUpgradeAcquired;
+
     // 저장 파일에 기록
     const bool bSuccess =
         UGameplayStatics::SaveGameToSlot(
@@ -224,6 +233,67 @@ bool UA7GameInstance::SaveGameData()
     }
 
     return bSuccess;
+}
+
+// stage A 스킬 강화 획득 처리
+bool UA7GameInstance::AcquireStageASkillUpgrade()
+{
+    // 도감 80% 조건을 달성하지 않았다면 획득 불가
+    if (!bStageASkillUpgradeAvailable)
+    {
+        UE_LOG(LogTemp, Warning,TEXT("[A7] Stage A Skill Upgrade Not Available"));
+        return false;
+    }
+
+    // 이미 획득했다면 중복 획득 방지
+    if (bStageASkillUpgradeAcquired)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Stage A Skill Upgrade Already Acquired"));
+        return false;
+    }
+
+    // 강화 획득 기록
+    bStageASkillUpgradeAcquired = true;
+
+    UE_LOG(LogTemp, Warning,TEXT("[A7] Stage A Skill Upgrade Acquired"));
+
+    return true;
+}
+
+// Stage B 스킬 강화 획득 처리
+bool UA7GameInstance::AcquireStageBSkillUpgrade()
+{
+    // 도감 80% 조건을 달성하지 않았다면 획득 불가
+    if (!bStageBSkillUpgradeAvailable)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Stage B Skill Upgrade Not Available"));
+        return false;
+    }
+
+    // 이미 획득했다면 중복 획득 방지
+    if (bStageBSkillUpgradeAcquired)
+    {
+        UE_LOG(LogTemp,Warning,TEXT("[A7] Stage B Skill Upgrade Already Acquired"));
+        return false;
+    }
+
+    // 강화 획득 기록
+    bStageBSkillUpgradeAcquired = true;
+
+    UE_LOG(LogTemp, Warning,TEXT("[A7] Stage B Skill Upgrade Acquired"));
+
+    return true;
+}
+
+// 스킬 강화 획득 여부 조회
+bool UA7GameInstance::IsStageASkillUpgradeAcquired() const
+{
+    return bStageASkillUpgradeAcquired;
+}
+
+bool UA7GameInstance::IsStageBSkillUpgradeAcquired() const
+{
+    return bStageBSkillUpgradeAcquired;
 }
 
 bool UA7GameInstance::LoadGameData()
@@ -268,6 +338,13 @@ bool UA7GameInstance::LoadGameData()
     StageBProgress = FMath::Clamp(
         SaveObject->StageBProgress, 0.0f, 100.0f);
 
+    // Stage A/B 스킬 강화 획득 기록 복원
+    bStageASkillUpgradeAcquired =
+        SaveObject->bStageASkillUpgradeAcquired;
+
+    bStageBSkillUpgradeAcquired =
+        SaveObject->bStageBSkillUpgradeAcquired;
+
     UE_LOG(LogTemp,Warning,TEXT("[A7] Game Loaded Successfully"));
 
     PrintGameProgress();
@@ -303,8 +380,7 @@ void UA7GameInstance::PrintGameProgress() const
     );
 
     // Stage A/B 도감 진행률 출력
-    UE_LOG(LogTemp, Warning,
-        TEXT("[A7] Encyclopedia A: %.1f%% | B: %.1f%%"),
+    UE_LOG(LogTemp, Warning,TEXT("[A7] Encyclopedia A: %.1f%% | B: %.1f%%"),
         StageAProgress,
         StageBProgress
     );

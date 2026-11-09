@@ -41,4 +41,14 @@ public:
     // Stage B 도감 진행률 저장 (0~100)
     UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
     float StageBProgress = 0.0f;
+
+   // Stage A 스킬 강화 획득 여부 저장
+   // true: 강화 획득 완료 / false: 아직 획득하지 않음
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
+    bool bStageASkillUpgradeAcquired = false;
+
+    // Stage B 스킬 강화 획득 여부 저장
+    // true: 강화 획득 완료 / false: 아직 획득하지 않음
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save")
+    bool bStageBSkillUpgradeAcquired = false;
 };
