@@ -105,6 +105,35 @@ public:
     UFUNCTION(BlueprintCallable, Category = "A7|Progress")
     void SetStageBProgress(float NewProgress);
 
+   // 
+
+   // Stage A 스킬 강화 획득 여부
+   // 실제 스킬 능력치 적용 여부와는 별개의 기록
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Skill")
+    bool bStageASkillUpgradeAcquired = false;
+
+    // Stage B 스킬 강화 획득 여부
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Skill")
+    bool bStageBSkillUpgradeAcquired = false;
+
+    // Stage A 스킬 강화 획득 처리
+    // 강화 가능 상태이고 아직 획득하지 않았다면 true 반환
+    UFUNCTION(BlueprintCallable, Category = "A7|Skill")
+    bool AcquireStageASkillUpgrade();
+
+    // Stage B 스킬 강화 획득 처리
+    // 강화 가능 상태이고 아직 획득하지 않았다면 true 반환
+    UFUNCTION(BlueprintCallable, Category = "A7|Skill")
+    bool AcquireStageBSkillUpgrade();
+
+    // Stage A 스킬 강화 획득 여부 조회
+    UFUNCTION(BlueprintPure, Category = "A7|Skill")
+    bool IsStageASkillUpgradeAcquired() const;
+
+    // Stage B 스킬 강화 획득 여부 조회
+    UFUNCTION(BlueprintPure, Category = "A7|Skill")
+    bool IsStageBSkillUpgradeAcquired() const;
+
 
 private:
 
