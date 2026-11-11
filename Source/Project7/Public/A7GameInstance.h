@@ -105,6 +105,52 @@ public:
     UFUNCTION(BlueprintCallable, Category = "A7|Progress")
     void SetStageBProgress(float NewProgress);
 
+   // Stage A 스킬 강화 획득 여부
+   // 실제 스킬 능력치 적용 여부와는 별개의 기록
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Skill")
+    bool bStageASkillUpgradeAcquired = false;
+
+    // Stage B 스킬 강화 획득 여부
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Skill")
+    bool bStageBSkillUpgradeAcquired = false;
+
+    // Stage A 스킬 강화 획득 처리
+    // 강화 가능 상태이고 아직 획득하지 않았다면 true 반환
+    UFUNCTION(BlueprintCallable, Category = "A7|Skill")
+    bool AcquireStageASkillUpgrade();
+
+    // Stage B 스킬 강화 획득 처리
+    // 강화 가능 상태이고 아직 획득하지 않았다면 true 반환
+    UFUNCTION(BlueprintCallable, Category = "A7|Skill")
+    bool AcquireStageBSkillUpgrade();
+
+    // Stage A 스킬 강화 획득 여부 조회
+    UFUNCTION(BlueprintPure, Category = "A7|Skill")
+    bool IsStageASkillUpgradeAcquired() const;
+
+    // Stage B 스킬 강화 획득 여부 조회
+    UFUNCTION(BlueprintPure, Category = "A7|Skill")
+    bool IsStageBSkillUpgradeAcquired() const;
+
+    // 도감 컴포넌트의 현재 데이터를 GameInstance에 전달
+    UFUNCTION(BlueprintCallable, Category = "A7|FieldGuide|Save")
+    void CaptureFieldGuideData(
+        class UA7FieldGuideComponent* FieldGuideComponent
+    );
+
+    // GameInstance에 보관된 도감 데이터를 컴포넌트로 복원
+    UFUNCTION(BlueprintCallable, Category = "A7|FieldGuide|Save")
+    void ApplyFieldGuideData(
+        class UA7FieldGuideComponent* FieldGuideComponent
+    );
+
+    // 저장 대상으로 보관 중인 도감 등록 ID
+    UPROPERTY(BlueprintReadOnly, Category = "A7|FieldGuide|Save")
+    TArray<FName> SavedGuideEntries;
+
+    // 저장 대상으로 보관 중인 몬스터 처치 기록
+    UPROPERTY(BlueprintReadOnly, Category = "A7|FieldGuide|Save")
+    TMap<FName, int32> SavedMonsterKillCounts;
 
 private:
 
