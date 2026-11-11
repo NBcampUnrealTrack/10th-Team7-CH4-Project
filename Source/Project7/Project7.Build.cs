@@ -4,27 +4,34 @@ using UnrealBuildTool;
 
 public class Project7 : ModuleRules
 {
-	public Project7(ReadOnlyTargetRules Target) : base(Target)
-	{
-		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-	
-		PublicDependencyModuleNames.AddRange(new string[] {
-    "Core",
-    "CoreUObject",
-    "Engine",
-    "InputCore",
-    "EnhancedInput",
-    "AIModule",
-    "NavigationSystem"});
+    public Project7(ReadOnlyTargetRules Target) : base(Target)
+    {
+        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-		PrivateDependencyModuleNames.AddRange(new string[] {  });
+        PublicDependencyModuleNames.AddRange(new string[]
+        {
+            "Core",
+            "CoreUObject",
+            "Engine",
+            "InputCore",
+            "EnhancedInput",
+            "AIModule",
+            "NavigationSystem",
 
-		// Uncomment if you are using Slate UI
+            // 위젯과 UI 기능에 필요한 모듈.
+            "UMG",
+            "Slate",
+            "SlateCore"
+        });
+
+        PrivateDependencyModuleNames.AddRange(new string[] { });
+        
+        // Uncomment if you are using Slate UI
 		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 		
 		// Uncomment if you are using online features
 		// PrivateDependencyModuleNames.Add("OnlineSubsystem");
 
 		// To include OnlineSubsystemSteam, add it to the plugins section in your uproject file with the Enabled attribute set to true
-	}
+    }
 }
