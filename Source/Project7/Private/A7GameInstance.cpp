@@ -5,6 +5,7 @@
 #include "A7SaveGame.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
+#include "A7FieldGuideComponent.h"
 
 void UA7GameInstance::StartNewGame()
 {
@@ -22,6 +23,9 @@ void UA7GameInstance::StartNewGame()
     // 새 게임 시작 시 도감 진행률 초기화
     StageAProgress = 0.0f;
     StageBProgress = 0.0f;
+
+    SavedGuideEntries.Empty();
+    SavedMonsterKillCounts.Empty();
 
     UE_LOG(LogTemp,Warning,TEXT("[A7] New Game Started"));
 
@@ -215,6 +219,14 @@ bool UA7GameInstance::SaveGameData()
     SaveObject->bStageBSkillUpgradeAcquired =
         bStageBSkillUpgradeAcquired;
 
+    // 도감 등록 정보 저장
+    SaveObject->RegisteredGuideEntries =
+        SavedGuideEntries;
+
+    // 몬스터 처치 기록 저장
+    SaveObject->MonsterGuideKillCounts =
+        SavedMonsterKillCounts;
+
     // 저장 파일에 기록
     const bool bSuccess =
         UGameplayStatics::SaveGameToSlot(
@@ -345,6 +357,14 @@ bool UA7GameInstance::LoadGameData()
     bStageBSkillUpgradeAcquired =
         SaveObject->bStageBSkillUpgradeAcquired;
 
+    // 도감 등록 정보 불러오기
+    SavedGuideEntries =
+        SaveObject->RegisteredGuideEntries;
+
+    // 몬스터 처치 기록 불러오기
+    SavedMonsterKillCounts =
+        SaveObject->MonsterGuideKillCounts;
+
     UE_LOG(LogTemp,Warning,TEXT("[A7] Game Loaded Successfully"));
 
     PrintGameProgress();
@@ -395,5 +415,42 @@ void UA7GameInstance::PrintGameProgress() const
             Message
         );
     }
+}
+
+void UA7GameInstance::CaptureFieldGuideData(
+    UA7FieldGuideComponent* FieldGuideComponent
+)
+{
+    if (!IsValid(FieldGuideComponent))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] CaptureFieldGuideData: Invalid Component"));
+        return;
+    }
+
+    SavedGuideEntries =
+        FieldGuideComponent->GetRegisteredGuideEntries();
+
+    SavedMonsterKillCounts =
+        FieldGuideComponent->GetMonsterGuideKillCounts();
+
+    UE_LOG(LogTemp, Log, TEXT("[A7] FieldGuide Data Captured"));
+}
+
+void UA7GameInstance::ApplyFieldGuideData(
+    UA7FieldGuideComponent* FieldGuideComponent
+)
+{
+    if (!IsValid(FieldGuideComponent))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] ApplyFieldGuideData: Invalid Component"));
+        return;
+    }
+
+    FieldGuideComponent->RestoreGuideData(
+        SavedGuideEntries,
+        SavedMonsterKillCounts
+    );
+
+    UE_LOG(LogTemp, Log, TEXT("[A7] FieldGuide Data Applied"));
 }
 
