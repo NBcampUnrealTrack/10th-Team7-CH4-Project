@@ -6,6 +6,7 @@
 
 class AMonsterBase;
 class UBehaviorTree;
+class UHealthComponent;
 
 // 몬스터 공격 타입
 UENUM(BlueprintType)
@@ -14,12 +15,6 @@ enum class EMonsterType : uint8
 	Melee	UMETA(DisplayName = "Melee"),	// 근거리
 	Ranged	UMETA(DisplayName = "Ranged")	// 원거리
 };
-
-// HP가 변할 때 (UI 체력바 연동용)
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnMonsterHPChanged, float, CurrentHP, float, MaxHP);
-
-// 몬스터가 죽었을 때
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnMonsterDeath, AMonsterBase*, DeadMonster);
 
 UCLASS()
 class PROJECT7_API AMonsterBase : public ACharacter
@@ -30,23 +25,23 @@ public:
 
 	AMonsterBase();
 
-	// 데미지 처리 (UGameplayStatics::ApplyDamage 로 들어옴)
-	virtual float TakeDamage(float DamageAmount, FDamageEvent const& DamageEvent,
-		AController* EventInstigator, AActor* DamageCauser) override;
-
 	/* ---------------- HP ---------------- */
 
+	//현재 HP
 	UFUNCTION(BlueprintPure, Category = "Monster|HP")
-	float GetCurrentHP() const { return CurrentHP; }
+	float GetCurrentHP() const;
 
+	//최대 HP
 	UFUNCTION(BlueprintPure, Category = "Monster|HP")
-	float GetMaxHP() const { return MaxHP; }
+	float GetMaxHP() const;
 
+	//UI용 HP값
 	UFUNCTION(BlueprintPure, Category = "Monster|HP")
-	float GetHPRatio() const { return MaxHP > 0.f ? CurrentHP / MaxHP : 0.f; }
+	float GetHPRatio() const;
 
+	// 죽었을 때
 	UFUNCTION(BlueprintPure, Category = "Monster|HP")
-	bool IsDead() const { return bIsDead; }
+	bool IsDead() const;
 
 	/* ---------------- 타입 ---------------- */
 
@@ -97,14 +92,6 @@ public:
 	// AIController가 읽어서 실행할 Behavior Tree
 	UBehaviorTree* GetBehaviorTree() const { return BehaviorTreeAsset; }
 
-	/* ---------------- 이벤트 ---------------- */
-
-	UPROPERTY(BlueprintAssignable, Category = "Monster|Event")
-	FOnMonsterHPChanged OnHPChanged;
-
-	UPROPERTY(BlueprintAssignable, Category = "Monster|Event")
-	FOnMonsterDeath OnDeath;
-
 protected:
 
 	virtual void BeginPlay() override;
@@ -116,6 +103,13 @@ protected:
 	void SetMoveSpeed(float NewSpeed);
 
 protected:
+
+	//데미지 받은 이후 체력
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Monster|HP")
+	TObjectPtr<UHealthComponent> Health;
+
+	UFUNCTION()
+	void HandleDeath(AController* Killer);
 
 	/* ---------------- 설정값 ---------------- */
 
@@ -150,17 +144,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
 	float AttackRange = 150.f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|HP", meta = (ClampMin = "1.0"))
-	float MaxHP = 100.f;
-
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Monster|HP")
-	float CurrentHP = 100.f;
-
 	UPROPERTY(EditAnywhere, Category = "Monster|HP")
 	float DeadLifeSpan = 5.f; // 사망 후 사라지기까지 시간
 
 private:
 
-	bool bIsDead = false;
 	FVector HomeLocation = FVector::ZeroVector;
 };
