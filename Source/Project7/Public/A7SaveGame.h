@@ -59,4 +59,24 @@ public:
     // 몬스터별 누적 처치 횟수
     UPROPERTY(BlueprintReadWrite, Category = "A7|Save|FieldGuide")
     TMap<FName, int32> MonsterGuideKillCounts;
+
+    // 저장한 플레이어 위치가 있는지
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Player")
+    bool bHasSavedPlayerTransform = false;
+
+    // 저장 당시 플레이하던 레벨 이름
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Player")
+    FString SavedLevelName;
+
+    // 저장 당시 플레이어 위치
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Player")
+    FVector SavedPlayerLocation = FVector::ZeroVector;
+
+    // 저장 당시 플레이어 방향
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Player")
+    FRotator SavedPlayerRotation = FRotator::ZeroRotator;
+
+    // 저장 당시 카메라가 바라보던 방향
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Player")
+    FRotator SavedControlRotation = FRotator::ZeroRotator;
 };

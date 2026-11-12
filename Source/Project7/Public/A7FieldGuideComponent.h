@@ -80,6 +80,11 @@ class PROJECT7_API UA7FieldGuideComponent : public UActorComponent
 public:
     UA7FieldGuideComponent();
 
+protected:
+    // 게임 시작 시 저장된 도감 기록 자동 복원
+    virtual void BeginPlay() override;
+
+public:
     // 도감 항목이 최초 등록되었을 때 발생
     UPROPERTY(BlueprintAssignable, Category = "Field Guide|Events")
     FA7GuideEntryRegisteredEvent OnGuideEntryRegistered;

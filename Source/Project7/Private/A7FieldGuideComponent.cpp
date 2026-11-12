@@ -2,6 +2,7 @@
 
 #include "A7FieldGuideComponent.h"
 #include "A7GameMode.h"
+#include "A7GameInstance.h"
 
 UA7FieldGuideComponent::UA7FieldGuideComponent()
 {
@@ -41,6 +42,16 @@ bool UA7FieldGuideComponent::RegisterEntry(FName EntryID)
 
     // 도감 등록
     RegisteredEntries.Add(EntryID);
+
+    // GameInstance에도 등록 기록 보관
+    if (UWorld* World = GetWorld())
+    {
+        if (UA7GameInstance* Instance =
+            Cast<UA7GameInstance>(World->GetGameInstance()))
+        {
+            Instance->RememberGuideEntry(EntryID);
+        }
+    }
 
     UE_LOG(LogTemp, Log, TEXT("[FieldGuide] Registered: %s"),
         *EntryID.ToString());
@@ -178,6 +189,19 @@ void UA7FieldGuideComponent::RecordMonsterKill(FName EntryID)
 
     // 처치 횟수 증가
     ++KillCount;
+
+    // GameInstance에 최신 몬스터 처치 횟수 보관
+    if (UWorld* World = GetWorld())
+    {
+        if (UA7GameInstance* Instance =
+            Cast<UA7GameInstance>(World->GetGameInstance()))
+        {
+            Instance->RememberMonsterKillCount(
+                EntryID,
+                KillCount
+            );
+        }
+    }
 
     UE_LOG(LogTemp, Log,
         TEXT("[FieldGuide] Monster %s KillCount: %d"),
@@ -445,4 +469,32 @@ bool UA7FieldGuideComponent::SyncCurrentStageProgress()
     UE_LOG(LogTemp, Log, TEXT("[FieldGuide] Stage Progress Sent: %.1f%%"), Progress);
 
     return true;
+}
+
+void UA7FieldGuideComponent::BeginPlay()
+{
+    Super::BeginPlay();
+
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return;
+    }
+
+    UA7GameInstance* Instance =
+        Cast<UA7GameInstance>(World->GetGameInstance());
+
+    if (!Instance)
+    {
+        return;
+    }
+
+    Instance->ApplyFieldGuideData(this);
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[FieldGuide] Auto Restore Completed")
+    );
 }
