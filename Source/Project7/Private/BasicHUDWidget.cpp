@@ -1,6 +1,8 @@
 #include "BasicHUDWidget.h"
 
 #include "PotionSlotWidget.h"
+#include "GuideInteractionComponent.h"
+#include "Components/Image.h"
 
 // 포션 칸을 왼쪽부터 순서대로 배열에 등록한다.
 void UBasicHUDWidget::NativeOnInitialized()
@@ -108,4 +110,87 @@ void UBasicHUDWidget::NotifyPotionUsed(int32 RemainingAfterUse)
             UsedSlot->PlayUseFeedback();
         }
     }
+}
+
+void UBasicHUDWidget::NativeConstruct()
+{
+    Super::NativeConstruct();
+
+    // 화면에 다시 추가된 경우에도 이벤트를 중복 없이 연결한다.
+    if (IsValid(GuideInteractionComponent))
+    {
+        GuideInteractionComponent->OnInteractionTargetChanged.AddUniqueDynamic(
+            this,
+            &UBasicHUDWidget::HandleInteractionTargetChanged
+        );
+    }
+
+    RefreshInteractionPrompt();
+}
+
+void UBasicHUDWidget::NativeDestruct()
+{
+    // 화면에서 제거된 HUD가 대상 변경 이벤트를 받지 않도록 해제한다.
+    if (IsValid(GuideInteractionComponent))
+    {
+        GuideInteractionComponent->OnInteractionTargetChanged.RemoveDynamic(
+            this,
+            &UBasicHUDWidget::HandleInteractionTargetChanged
+        );
+    }
+
+    Super::NativeDestruct();
+}
+
+void UBasicHUDWidget::SetGuideInteractionComponent(
+    UGuideInteractionComponent* NewComponent)
+{
+    // 이전 플레이어의 컴포넌트에 연결되어 있던 이벤트를 해제한다.
+    if (IsValid(GuideInteractionComponent))
+    {
+        GuideInteractionComponent->OnInteractionTargetChanged.RemoveDynamic(
+            this,
+            &UBasicHUDWidget::HandleInteractionTargetChanged
+        );
+    }
+
+    GuideInteractionComponent =
+        IsValid(NewComponent) ? NewComponent : nullptr;
+
+    if (IsValid(GuideInteractionComponent))
+    {
+        GuideInteractionComponent->OnInteractionTargetChanged.AddUniqueDynamic(
+            this,
+            &UBasicHUDWidget::HandleInteractionTargetChanged
+        );
+    }
+
+    // 연결 전에 이미 대상이 선택되어 있었다면 바로 표시한다.
+    RefreshInteractionPrompt();
+}
+
+void UBasicHUDWidget::HandleInteractionTargetChanged(
+    AA7GuideInteractable* NewTarget)
+{
+    // 이벤트로 전달된 대상 대신 컴포넌트의 현재 상태를 기준으로 갱신한다.
+    RefreshInteractionPrompt();
+}
+
+void UBasicHUDWidget::RefreshInteractionPrompt()
+{
+    if (!IsValid(IM_Interaction))
+    {
+        return;
+    }
+
+    const bool bShowInteractionPrompt =
+        IsValid(GuideInteractionComponent)
+        && GuideInteractionComponent->CanInteract();
+
+    // 안내 이미지는 마우스 입력을 가로채지 않도록 표시한다.
+    IM_Interaction->SetVisibility(
+        bShowInteractionPrompt
+        ? ESlateVisibility::HitTestInvisible
+        : ESlateVisibility::Collapsed
+    );
 }
