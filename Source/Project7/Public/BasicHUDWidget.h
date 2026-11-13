@@ -7,6 +7,10 @@
 // 실제 헤더는 cpp에서 포함하고 클래스 이름만 알린다.
 class UPotionSlotWidget;
 
+class UImage;
+class UGuideInteractionComponent;
+class AA7GuideInteractable;
+
 // HUD에 전달된 데이터를 각 위젯에 표시한다.
 // 실제 포션 횟수 계산과 회복은 외부 시스템이 담당한다.
 UCLASS()
@@ -23,9 +27,35 @@ public:
     UFUNCTION(BlueprintCallable, Category = "HUD|Potion")
     void NotifyPotionUsed(int32 RemainingAfterUse);
 
+    // 플레이어의 상호작용 컴포넌트를 HUD에 연결한다.
+    UFUNCTION(BlueprintCallable, Category = "HUD|Interaction")
+    void SetGuideInteractionComponent(
+        UGuideInteractionComponent* NewComponent);
+
 protected:
     // 포션 칸을 왼쪽부터 순서대로 배열에 등록한다.
     virtual void NativeOnInitialized() override;
+
+    // HUD가 화면에 추가될 때 이벤트 연결과 안내 상태를 갱신한다.
+    virtual void NativeConstruct() override;
+
+    // HUD가 화면에서 제거될 때 이벤트 연결을 해제한다.
+    virtual void NativeDestruct() override;
+
+    // 상호작용 가능한 대상이 있을 때 표시할 안내 이미지.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UImage> IM_Interaction;
+
+    // 현재 HUD에 연결된 플레이어의 상호작용 컴포넌트.
+    UPROPERTY(Transient)
+    TObjectPtr<UGuideInteractionComponent> GuideInteractionComponent;
+
+    // 대상이 변경되면 안내 이미지 표시 여부를 갱신한다.
+    UFUNCTION()
+    void HandleInteractionTargetChanged(AA7GuideInteractable* NewTarget);
+
+    // 현재 상호작용 가능 여부를 안내 이미지에 반영한다.
+    void RefreshInteractionPrompt();
 
     // 왼쪽 첫 번째 포션 칸.
     UPROPERTY(meta = (BindWidget))
