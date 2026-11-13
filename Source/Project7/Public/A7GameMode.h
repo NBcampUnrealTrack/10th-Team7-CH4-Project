@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/Controller.h"
+#include "TimerManager.h"
 #include "A7GameMode.generated.h"
 
 class AA7GameState;
@@ -66,6 +67,11 @@ class PROJECT7_API AA7GameMode : public AGameModeBase
 public:
 
     AA7GameMode();
+
+    // 사망 후 돌아갈 성소 맵 이름
+    // 현재는 테스트 맵을 임시 성소로 사용
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "A7|Respawn")
+    FName SanctuaryLevelName = TEXT("L_A7ContinueTest");
 
     // 현재 스테이지 종류
     UPROPERTY(EditDefaultsOnly,BlueprintReadOnly,Category = "A7|Stage")
@@ -172,6 +178,10 @@ public:
     UFUNCTION(BlueprintCallable, Category = "A7|Respawn")
     bool RequestPlayerRespawn(AController* PlayerController);
 
+    // 승인된 리스폰 요청을 처리하여 성소 맵으로 이동
+    UFUNCTION(BlueprintCallable, Category = "A7|Respawn")
+    bool TravelToSanctuaryForRespawn(AController* PlayerController);
+
     // 플레이어 리스폰 완료 처리
     UFUNCTION(BlueprintCallable, Category = "A7|Respawn")
     void FinishPlayerRespawn(AController* PlayerController);
@@ -188,7 +198,29 @@ protected:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "A7|Respawn")
     bool bRespawnRequested = false;
 
+    // 플레이어 시작 처리 후 이어하기 위치 복원
+    virtual void HandleStartingNewPlayer_Implementation(
+        APlayerController* NewPlayer) override;
+
     // 현재 리스폰 요청을 보낸 Controller
     UPROPERTY(Transient)
     TObjectPtr<AController> PendingRespawnController = nullptr;
+
+    // 이어하기 위치 복원을 다시 시도하는 함수
+    void TryRestoreContinuePlayer();
+
+    // 성소 도착 후 플레이어가 준비되면 자동 저장
+    void TryAutoSaveAtSanctuary();
+
+    // 성소 자동 저장을 재시도하기 위한 타이머
+    FTimerHandle SanctuaryAutoSaveTimerHandle;
+
+    // 위치 복원 재시도 타이머
+    FTimerHandle ContinueRestoreTimerHandle;
+
+    // 위치 복원 시도 횟수
+    int32 ContinueRestoreAttemptCount = 0;
+
+    // 최대 복원 시도 횟수
+    static constexpr int32 MaxContinueRestoreAttempts = 100;
 };

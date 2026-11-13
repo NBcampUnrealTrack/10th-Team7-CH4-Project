@@ -6,6 +6,10 @@
 #include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
 #include "A7FieldGuideComponent.h"
+#include "EngineUtils.h"
+#include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 
 void UA7GameInstance::StartNewGame()
 {
@@ -227,6 +231,68 @@ bool UA7GameInstance::SaveGameData()
     SaveObject->MonsterGuideKillCounts =
         SavedMonsterKillCounts;
 
+    // 플레이어 위치와 방향 저장
+    UWorld* World = GetWorld();
+
+    if (World)
+    {
+        APlayerController* PC =
+            UGameplayStatics::GetPlayerController(World, 0);
+
+        APawn* PlayerPawn = PC ? PC->GetPawn() : nullptr;
+
+        if (IsValid(PlayerPawn))
+        {
+            SaveObject->SavedLevelName =
+                UGameplayStatics::GetCurrentLevelName(World, true);
+
+            SaveObject->SavedPlayerLocation =
+                PlayerPawn->GetActorLocation();
+
+            SaveObject->SavedPlayerRotation =
+                PlayerPawn->GetActorRotation();
+
+            SaveObject->SavedControlRotation =
+                PC->GetControlRotation();
+
+            SaveObject->bHasSavedPlayerTransform = true;
+
+            // GameInstance에도 동일한 정보 보관
+            SavedLevelName = SaveObject->SavedLevelName;
+            SavedPlayerLocation = SaveObject->SavedPlayerLocation;
+            SavedPlayerRotation = SaveObject->SavedPlayerRotation;
+            SavedControlRotation = SaveObject->SavedControlRotation;
+            bHasSavedPlayerTransform = true;
+
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[A7] Player Position Saved: %s / %s"),
+                *SavedLevelName,
+                *SavedPlayerLocation.ToString()
+            );
+        }
+        else
+        {
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[A7] Player Pawn Not Found - Position Not Saved")
+            );
+        }
+    }
+
+        // 플레이어 위치를 확보하지 못했다면 저장하지 않음
+        // 기존 저장 파일이 잘못된 위치 정보로 덮어써지는 것을 방지
+        if (!SaveObject->bHasSavedPlayerTransform ||
+            SaveObject->SavedLevelName.IsEmpty())
+        {
+            UE_LOG(LogTemp, Error,
+                TEXT("[A7] Save Failed: Valid Player Transform Not Found"));
+
+            return false;
+        }
+
     // 저장 파일에 기록
     const bool bSuccess =
         UGameplayStatics::SaveGameToSlot(
@@ -313,10 +379,15 @@ bool UA7GameInstance::LoadGameData()
     // 저장 파일 존재 여부 확인
     if (!DoesSaveExist())
     {
-        UE_LOG(LogTemp,Warning,TEXT("[A7] No Save File Found"));
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7] No Save File Found")
+        );
         return false;
     }
 
+    // 저장 파일 불러오기
     USaveGame* LoadedObject =
         UGameplayStatics::LoadGameFromSlot(
             SaveSlotName,
@@ -328,11 +399,15 @@ bool UA7GameInstance::LoadGameData()
 
     if (!SaveObject)
     {
-        UE_LOG(LogTemp,Error,TEXT("[A7] Failed To Load SaveGame"));
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7] Failed To Load SaveGame")
+        );
         return false;
     }
 
-    // 저장된 값을 GameInstance에 복원
+    // 기존 게임 진행 상태 복원
     bStageACleared = SaveObject->bStageACleared;
     bStageBCleared = SaveObject->bStageBCleared;
     bFinalCleared = SaveObject->bFinalCleared;
@@ -343,21 +418,25 @@ bool UA7GameInstance::LoadGameData()
     bStageBSkillUpgradeAvailable =
         SaveObject->bStageBSkillUpgradeAvailable;
 
-    // Stage A/B 진행률 복원
     StageAProgress = FMath::Clamp(
-        SaveObject->StageAProgress, 0.0f, 100.0f);
+        SaveObject->StageAProgress,
+        0.0f,
+        100.0f
+    );
 
     StageBProgress = FMath::Clamp(
-        SaveObject->StageBProgress, 0.0f, 100.0f);
+        SaveObject->StageBProgress,
+        0.0f,
+        100.0f
+    );
 
-    // Stage A/B 스킬 강화 획득 기록 복원
     bStageASkillUpgradeAcquired =
         SaveObject->bStageASkillUpgradeAcquired;
 
     bStageBSkillUpgradeAcquired =
         SaveObject->bStageBSkillUpgradeAcquired;
 
-    // 도감 등록 정보 불러오기
+    // 도감 등록 기록 불러오기
     SavedGuideEntries =
         SaveObject->RegisteredGuideEntries;
 
@@ -365,7 +444,88 @@ bool UA7GameInstance::LoadGameData()
     SavedMonsterKillCounts =
         SaveObject->MonsterGuideKillCounts;
 
-    UE_LOG(LogTemp,Warning,TEXT("[A7] Game Loaded Successfully"));
+    // 저장된 플레이어 위치 정보 불러오기
+    bHasSavedPlayerTransform =
+        SaveObject->bHasSavedPlayerTransform;
+
+    SavedLevelName =
+        SaveObject->SavedLevelName;
+
+    SavedPlayerLocation =
+        SaveObject->SavedPlayerLocation;
+
+    SavedPlayerRotation =
+        SaveObject->SavedPlayerRotation;
+
+    SavedControlRotation =
+        SaveObject->SavedControlRotation;
+
+    // 저장된 위치 정보 확인용 로그
+    if (bHasSavedPlayerTransform)
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7] Saved Player Position Loaded: %s / %s"),
+            *SavedLevelName,
+            *SavedPlayerLocation.ToString()
+        );
+    }
+    else
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7] No Saved Player Position")
+        );
+    }
+
+    // 현재 월드의 도감 컴포넌트에 복원
+    UWorld* World = GetWorld();
+
+    if (World)
+    {
+        int32 RestoredComponentCount = 0;
+
+        for (TActorIterator<AActor> It(World); It; ++It)
+        {
+            AActor* Actor = *It;
+
+            if (!IsValid(Actor))
+            {
+                continue;
+            }
+
+            TArray<UA7FieldGuideComponent*> Components;
+            Actor->GetComponents<UA7FieldGuideComponent>(
+                Components
+            );
+
+            for (UA7FieldGuideComponent* Component : Components)
+            {
+                if (!IsValid(Component))
+                {
+                    continue;
+                }
+
+                ApplyFieldGuideData(Component);
+                ++RestoredComponentCount;
+            }
+        }
+
+        UE_LOG(
+            LogTemp,
+            Log,
+            TEXT("[A7] Restored %d FieldGuide Components"),
+            RestoredComponentCount
+        );
+    }
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7] Game Loaded Successfully")
+    );
 
     PrintGameProgress();
 
@@ -417,28 +577,49 @@ void UA7GameInstance::PrintGameProgress() const
     }
 }
 
-void UA7GameInstance::CaptureFieldGuideData(
-    UA7FieldGuideComponent* FieldGuideComponent
-)
+void UA7GameInstance::CaptureFieldGuideData(UA7FieldGuideComponent* FieldGuideComponent)
 {
     if (!IsValid(FieldGuideComponent))
     {
-        UE_LOG(LogTemp, Warning, TEXT("[A7] CaptureFieldGuideData: Invalid Component"));
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7] CaptureFieldGuideData: Invalid Component")
+        );
         return;
     }
 
-    SavedGuideEntries =
+    // 현재 컴포넌트에 등록된 ID를 기존 기록에 누적
+    const TArray<FName> CurrentEntries =
         FieldGuideComponent->GetRegisteredGuideEntries();
 
-    SavedMonsterKillCounts =
+    for (const FName& EntryID : CurrentEntries)
+    {
+        RememberGuideEntry(EntryID);
+    }
+
+    // 몬스터 처치 기록도 기존 횟수와 비교해 병합
+    const TMap<FName, int32> CurrentKillCounts =
         FieldGuideComponent->GetMonsterGuideKillCounts();
 
-    UE_LOG(LogTemp, Log, TEXT("[A7] FieldGuide Data Captured"));
+    for (const TPair<FName, int32>& Pair : CurrentKillCounts)
+    {
+        RememberMonsterKillCount(
+            Pair.Key,
+            Pair.Value
+        );
+    }
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[A7] FieldGuide Data Merged: %d Entries, %d Monsters"),
+        SavedGuideEntries.Num(),
+        SavedMonsterKillCounts.Num()
+    );
 }
 
-void UA7GameInstance::ApplyFieldGuideData(
-    UA7FieldGuideComponent* FieldGuideComponent
-)
+void UA7GameInstance::ApplyFieldGuideData(UA7FieldGuideComponent* FieldGuideComponent)
 {
     if (!IsValid(FieldGuideComponent))
     {
@@ -454,3 +635,195 @@ void UA7GameInstance::ApplyFieldGuideData(
     UE_LOG(LogTemp, Log, TEXT("[A7] FieldGuide Data Applied"));
 }
 
+void UA7GameInstance::RememberGuideEntry(FName EntryID)
+{
+    if (EntryID.IsNone())
+    {
+        return;
+    }
+
+    // 기존 기록은 유지하고 새로운 ID만 추가
+    SavedGuideEntries.AddUnique(EntryID);
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[A7] Guide Entry Remembered: %s"),
+        *EntryID.ToString()
+    );
+}
+
+void UA7GameInstance::RememberMonsterKillCount(FName EntryID,int32 KillCount)
+{
+    if (EntryID.IsNone() || KillCount <= 0)
+    {
+        return;
+    }
+
+    // 몬스터 최초 처치 기록도 도감 등록 목록에 포함
+    RememberGuideEntry(EntryID);
+
+    // 기존에 기록된 횟수보다 낮아지지 않도록 처리
+    int32& SavedCount =
+        SavedMonsterKillCounts.FindOrAdd(EntryID);
+
+    SavedCount = FMath::Max(SavedCount, KillCount);
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[A7] Monster Kill Remembered: %s / %d"),
+        *EntryID.ToString(),
+        SavedCount
+    );
+}
+
+bool UA7GameInstance::RestoreSavedPlayerTransform()
+{
+    // 저장된 위치 정보가 없으면 복원하지 않음
+    if (!bHasSavedPlayerTransform)
+    {
+        UE_LOG(LogTemp, Warning,TEXT("[A7] No Saved Player Transform"));
+
+        return false;
+    }
+
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return false;
+    }
+
+    // 현재 레벨이 저장된 레벨과 같은지 확인
+    const FString CurrentLevelName =
+        UGameplayStatics::GetCurrentLevelName(World, true);
+
+    if (CurrentLevelName != SavedLevelName)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Saved Level Mismatch: Current=%s, Saved=%s"),
+            *CurrentLevelName,
+            *SavedLevelName);
+
+        return false;
+    }
+
+    // 플레이어 컨트롤러 가져오기
+    APlayerController* PC =
+        UGameplayStatics::GetPlayerController(World, 0);
+
+    if (!IsValid(PC))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] PlayerController Not Found"));
+
+        return false;
+    }
+
+    // 현재 조종 중인 Pawn 가져오기
+    APawn* PlayerPawn = PC->GetPawn();
+
+    if (!IsValid(PlayerPawn))
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Player Pawn Not Found"));
+
+        return false;
+    }
+
+    // 플레이어 위치와 방향 복원
+    const bool bMoved = PlayerPawn->SetActorLocationAndRotation(
+        SavedPlayerLocation,
+        SavedPlayerRotation,
+        false,
+        nullptr,
+        ETeleportType::TeleportPhysics
+    );
+
+    if (!bMoved)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Player Transform Restore Failed"));
+
+        return false;
+    }
+
+    // 카메라 시점 방향 복원
+    PC->SetControlRotation(SavedControlRotation);
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Player Transform Restored: %s / %s"),
+        *SavedLevelName,
+        *SavedPlayerLocation.ToString());
+
+    return true;
+}
+
+bool UA7GameInstance::ContinueSavedGame()
+{
+    // 저장 파일이 있는지 확인
+    if (!DoesSaveExist())
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Failed: No Save Data"));
+
+        return false;
+    }
+
+    // 저장 데이터 불러오기
+    LoadGameData();
+
+    // 저장된 플레이어 위치가 있는지 확인
+    if (!bHasSavedPlayerTransform || SavedLevelName.IsEmpty())
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Failed: No Saved Player Location"));
+
+        return false;
+    }
+
+    // 현재 월드 확인
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Failed: World Not Found"));
+
+        return false;
+    }
+
+    // 저장된 맵 이름 확인
+    const FString CurrentLevelName =
+        UGameplayStatics::GetCurrentLevelName(World, true);
+
+    // 이어하기 위치 복원을 예약
+    bPendingContinueRestore = true;
+
+    // 이미 저장된 맵에 있다면 이동하지 않음
+    if (CurrentLevelName == SavedLevelName)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Already In Saved Level"));
+
+        // 같은 맵이므로 레벨 이동 없이 위치 복원
+        if (RestoreSavedPlayerTransform())
+        {
+            bPendingContinueRestore = false;
+
+            UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Same Level Restore Completed"));
+
+            return true;
+        }
+
+        // 캐릭터가 준비되지 않았거나 복원에 실패한 경우
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Same Level Restore Failed"));
+
+        bPendingContinueRestore = false;
+        return false;
+    }
+
+    // 저장된 맵으로 이동
+    UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Opening Level %s"),
+        *SavedLevelName);
+
+    UGameplayStatics::OpenLevel(
+        World,
+        FName(*SavedLevelName)
+    );
+
+    return true;
+}

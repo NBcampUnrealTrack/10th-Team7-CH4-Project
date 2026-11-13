@@ -4,6 +4,10 @@
 #include "A7GameMode.h"
 #include "A7GameState.h"
 #include "A7GameInstance.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
+#include "TimerManager.h"
+#include "Kismet/GameplayStatics.h"
 
 AA7GameMode::AA7GameMode()
 {
@@ -622,4 +626,228 @@ void AA7GameMode::CancelPlayerRespawn(AController* PlayerController)
     PendingRespawnController = nullptr;
 
     UE_LOG(LogTemp, Warning,TEXT("[A7] Respawn Request Cancelled"));
+}
+
+void AA7GameMode::HandleStartingNewPlayer_Implementation(
+    APlayerController* NewPlayer)
+{
+    // 언리얼 기본 플레이어 시작 처리
+    Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!Instance)
+    {
+        return;
+    }
+
+    // 1. 일반 이어하기 위치 복원
+    if (Instance->bPendingContinueRestore)
+    {
+        GetWorldTimerManager().ClearTimer(
+            ContinueRestoreTimerHandle
+        );
+
+        ContinueRestoreAttemptCount = 0;
+
+        GetWorldTimerManager().SetTimer(
+            ContinueRestoreTimerHandle,
+            this,
+            &AA7GameMode::TryRestoreContinuePlayer,
+            0.1f,
+            true
+        );
+
+        TryRestoreContinuePlayer();
+    }
+
+    // 2. 사망 후 성소 자동 저장
+    if (Instance->bPendingSanctuaryAutoSave)
+    {
+        GetWorldTimerManager().ClearTimer(
+            SanctuaryAutoSaveTimerHandle
+        );
+
+        GetWorldTimerManager().SetTimer(
+            SanctuaryAutoSaveTimerHandle,
+            this,
+            &AA7GameMode::TryAutoSaveAtSanctuary,
+            0.1f,
+            true
+        );
+
+        TryAutoSaveAtSanctuary();
+    }
+}
+
+
+void AA7GameMode::TryRestoreContinuePlayer()
+{
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    // 이어하기 복원이 필요하지 않으면 타이머 종료
+    if (!Instance || !Instance->bPendingContinueRestore)
+    {
+        GetWorldTimerManager().ClearTimer(ContinueRestoreTimerHandle);
+        return;
+    }
+
+    // 최대 시도 횟수 확인
+    ++ContinueRestoreAttemptCount;
+
+    if (ContinueRestoreAttemptCount > MaxContinueRestoreAttempts)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[A7] Continue Restore Timed Out"));
+
+        GetWorldTimerManager().ClearTimer(ContinueRestoreTimerHandle);
+
+        // 실패 상태를 명확하게 정리
+        Instance->bPendingContinueRestore = false;
+        return;
+    }
+
+    // 현재 플레이어 확인
+    APlayerController* PC =
+        GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
+
+    if (!IsValid(PC) || !IsValid(PC->GetPawn()))
+    {
+        return;
+    }
+
+    // 저장 위치 복원 시도
+    if (Instance->RestoreSavedPlayerTransform())
+    {
+        Instance->bPendingContinueRestore = false;
+
+        GetWorldTimerManager().ClearTimer(ContinueRestoreTimerHandle);
+
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Restore Completed"));
+    }
+}
+
+bool AA7GameMode::TravelToSanctuaryForRespawn(AController* PlayerController)
+{
+    // 리스폰 요청이 승인되었는지 확인
+    if (!bRespawnRequested ||
+        !IsValid(PlayerController) ||
+        PendingRespawnController.Get() != PlayerController)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7] Sanctuary Travel Rejected: No Valid Respawn Request"));
+        return false;
+    }
+
+    // 이동할 맵 이름 확인
+    if (SanctuaryLevelName.IsNone())
+    {
+        UE_LOG(LogTemp, Error, TEXT("[A7] Sanctuary Travel Failed: Level Name Is Empty"));
+        return false;
+    }
+
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[A7] Sanctuary Travel Failed: World Not Found"));
+        return false;
+    }
+
+    // 맵 이동 전에는 사망 위치를 저장하지 않음
+    UE_LOG(LogTemp, Warning, TEXT("[A7] Respawn: Traveling To Sanctuary %s"),
+        *SanctuaryLevelName.ToString());
+
+    // GameInstance 가져오기
+    UA7GameInstance* A7GI = Cast<UA7GameInstance>(
+        UGameplayStatics::GetGameInstance(World)
+    );
+
+    if (!A7GI)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[A7] Respawn Failed: GameInstance Not Found"));
+        return false;
+    }
+
+    // 사망 후 성소 자동 저장 대기 상태 활성화
+    A7GI->bPendingSanctuaryAutoSave = true;
+
+    // 일반 이어하기 복원과 충돌하지 않도록 대기 상태 해제
+    A7GI->bPendingContinueRestore = false;
+
+    UE_LOG(LogTemp, Warning, TEXT("[A7] Sanctuary Auto Save Pending"));
+
+    // 기존 리스폰 요청 상태 정리
+    bRespawnRequested = false;
+    PendingRespawnController = nullptr;
+
+    // 임시 성소 맵으로 이동
+    UGameplayStatics::OpenLevel(World, SanctuaryLevelName);
+
+    return true;
+}
+
+void AA7GameMode::TryAutoSaveAtSanctuary()
+{
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return;
+    }
+
+    UA7GameInstance* A7GI = GetA7GameInstance();
+
+    // 자동 저장 대기 상태가 아니라면 종료
+    if (!A7GI || !A7GI->bPendingSanctuaryAutoSave)
+    {
+        World->GetTimerManager().ClearTimer(
+            SanctuaryAutoSaveTimerHandle
+        );
+        return;
+    }
+
+    // 현재 맵이 성소인지 확인
+    const FString CurrentLevelName =
+        UGameplayStatics::GetCurrentLevelName(World, true);
+
+    if (CurrentLevelName != SanctuaryLevelName.ToString())
+    {
+        return;
+    }
+
+    // 플레이어가 정상 생성되었는지 확인
+    APlayerController* PC =
+        UGameplayStatics::GetPlayerController(World, 0);
+
+    if (!IsValid(PC) || !IsValid(PC->GetPawn()))
+    {
+        return;
+    }
+
+    // 성소 위치 저장
+    const bool bSaveSuccess = A7GI->SaveGameData();
+
+    if (!bSaveSuccess)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7] Sanctuary Auto Save Failed - Will Retry")
+        );
+
+        // 실패하면 다음 타이머에서 재시도
+        return;
+    }
+
+    // 저장 성공한 경우에만 대기 상태 해제
+    A7GI->bPendingSanctuaryAutoSave = false;
+
+    World->GetTimerManager().ClearTimer(
+        SanctuaryAutoSaveTimerHandle
+    );
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7] Sanctuary Auto Save Completed")
+    );
 }

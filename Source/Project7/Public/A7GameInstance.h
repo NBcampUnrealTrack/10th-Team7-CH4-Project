@@ -62,6 +62,23 @@ public:
     UFUNCTION(BlueprintCallable, Category = "A7|Save")
     bool LoadGameData();
 
+    // 저장된 위치와 방향으로 플레이어 복원
+    UFUNCTION(BlueprintCallable, Category = "A7|Save|Player")
+    bool RestoreSavedPlayerTransform();
+
+    // 저장된 게임 이어하기
+    // 저장 데이터를 읽고 저장된 레벨로 이동하는 기능
+    UFUNCTION(BlueprintCallable, Category = "A7|Save")
+    bool ContinueSavedGame();
+
+    // 이어하기로 레벨을 연 뒤 위치 복원이 필요한지 확인
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Player")
+    bool bPendingContinueRestore = false;
+
+    // 사망 후 성소에 도착하면 자동 저장해야 하는지 확인
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Respawn")
+    bool bPendingSanctuaryAutoSave = false;
+
     // 저장 파일 존재 여부
     UFUNCTION(BlueprintPure, Category = "A7|Save")
     bool DoesSaveExist() const;
@@ -144,6 +161,14 @@ public:
         class UA7FieldGuideComponent* FieldGuideComponent
     );
 
+    // 새로 등록된 도감 ID를 GameInstance에 누적 보관
+    UFUNCTION(BlueprintCallable, Category = "A7|FieldGuide|Save")
+    void RememberGuideEntry(FName EntryID);
+
+    // 몬스터의 최신 누적 처치 횟수를 보관
+    UFUNCTION(BlueprintCallable, Category = "A7|FieldGuide|Save")
+    void RememberMonsterKillCount(FName EntryID, int32 KillCount);
+
     // 저장 대상으로 보관 중인 도감 등록 ID
     UPROPERTY(BlueprintReadOnly, Category = "A7|FieldGuide|Save")
     TArray<FName> SavedGuideEntries;
@@ -152,10 +177,30 @@ public:
     UPROPERTY(BlueprintReadOnly, Category = "A7|FieldGuide|Save")
     TMap<FName, int32> SavedMonsterKillCounts;
 
+    // 저장된 플레이어 위치가 있는지
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Player")
+    bool bHasSavedPlayerTransform = false;
+
+    // 저장된 레벨 이름
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Player")
+    FString SavedLevelName;
+
+    // 저장된 플레이어 위치
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Player")
+    FVector SavedPlayerLocation = FVector::ZeroVector;
+
+    // 저장된 플레이어 방향
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Player")
+    FRotator SavedPlayerRotation = FRotator::ZeroRotator;
+
+    // 저장된 카메라 방향
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Player")
+    FRotator SavedControlRotation = FRotator::ZeroRotator;
+
 private:
 
     // 저장 슬롯 이름
-    FString SaveSlotName = TEXT("Project7_Save");
+    FString SaveSlotName = TEXT("Project7_ContinueTest");
 
     // 저장 사용자 번호
     int32 SaveUserIndex = 0;
