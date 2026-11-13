@@ -72,6 +72,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Character|State")
 	bool IsSprinting() const { return bIsSprinting; }
 
+	// 평타 또는 스킬 사용 중
+	UFUNCTION(BlueprintPure, Category = "Character|State")
+	bool IsAttackingState() const
+	{
+		return CharacterState == ECharacterState::Attacking || CharacterState == ECharacterState::UsingSkill;
+	}
+
 	/* ================= 컴포넌트 접근 ================= */
 
 	UFUNCTION(BlueprintPure, Category = "Character|Components")
@@ -269,6 +276,23 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement", meta = (ClampMin = "0.0"))
 	float DrinkingMoveSpeed = 150.0f;
 
+	// 평타 중 이동 허용 (애니메이션 BP 에서 공격 몽타주를 상체 슬롯으로 재생해야 다리가 자연스럽다)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack")
+	bool bCanMoveWhileAttacking = true;
+
+	// 스킬 중 이동 허용
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack")
+	bool bCanMoveWhileUsingSkill = true;
+
+	// 공격 중 이동 속도 = JogSpeed x 이 값
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float AttackMoveSpeedScale = 0.6f;
+
+	// true: 공격 중에는 이동해도 몸이 공격(조준) 방향을 유지한다 (옆걸음/뒷걸음)
+	// false: 공격 중에도 이동 방향으로 몸이 돈다
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack")
+	bool bKeepFacingWhileAttacking = true;
+
 	/* ================= 카메라 ================= */
 
 	// 카메라 상하 각도 제한 (아래로 / 위로)
@@ -353,6 +377,9 @@ private:
 
 	// 마지막 이동 입력의 월드 방향 (공격 중엔 이동이 막혀도 방향은 기억해서, 다음 콤보를 그쪽으로 휘두른다)
 	FVector CachedMoveInput = FVector::ZeroVector;
+
+	// BP 에 설정된 "이동 방향으로 회전" 원래 값 (공격이 끝나면 되돌린다)
+	bool bDefaultOrientToMovement = true;
 
 	// 질주
 	bool bWantsSprint = false;

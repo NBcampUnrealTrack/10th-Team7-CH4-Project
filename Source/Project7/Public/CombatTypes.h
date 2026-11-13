@@ -1,9 +1,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Templates/SubclassOf.h"
 #include "CombatTypes.generated.h"
 
 class UAnimMontage;
+class APlayerProjectile;
 
 // ─────────────────────────────────────────────
 // 캐릭터의 현재 행동 상태
@@ -83,6 +85,39 @@ struct FAttackData
 	// true 면 이 공격 도중 맞아도 경직(피격 모션)이 일어나지 않는다. (데미지는 받음)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Attack")
 	bool bSuperArmor = false;
+
+	/* ───── 원거리 (ProjectileClass 를 지정하면 근접 판정 대신 투사체를 쏜다) ───── */
+
+	// 발사할 투사체. 비워두면 근접 공격 (HitRadius / TraceSocket 사용)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Attack|Ranged")
+	TSubclassOf<APlayerProjectile> ProjectileClass;
+
+	// 발사 위치 소켓 (예: "hand_R"). 없으면 캐릭터 기준 ProjectileSpawnOffset 위치
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Attack|Ranged")
+	FName MuzzleSocket = NAME_None;
+
+	// 소켓이 없을 때 발사 위치 (캐릭터 기준: X 앞, Y 오른쪽, Z 위)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Attack|Ranged")
+	FVector ProjectileSpawnOffset = FVector(60.0f, 0.0f, 10.0f);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Attack|Ranged", meta = (ClampMin = "100.0"))
+	float ProjectileSpeed = 2200.0f;
+
+	// 사거리 (cm). 자동 조준 탐색 거리로도 쓰인다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Attack|Ranged", meta = (ClampMin = "100.0"))
+	float MaxRange = 1500.0f;
+
+	// 한 번에 쏘는 개수 (2 이상이면 부채꼴로 퍼짐)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Attack|Ranged", meta = (ClampMin = "1", ClampMax = "12"))
+	int32 ProjectileCount = 1;
+
+	// 부채꼴 전체 각도 (도)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Attack|Ranged", meta = (ClampMin = "0.0", ClampMax = "180.0"))
+	float SpreadAngle = 30.0f;
+
+	// true 면 적을 관통해서 사거리 끝까지 날아간다
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Attack|Ranged")
+	bool bPierce = false;
 };
 
 // ─────────────────────────────────────────────
