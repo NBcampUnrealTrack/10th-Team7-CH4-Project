@@ -29,7 +29,7 @@ void AMonsterBase::BeginPlay()
 float AMonsterBase::GetCurrentHP() const { return Health->GetCurrentHP(); }
 float AMonsterBase::GetMaxHP() const { return Health->GetMaxHP(); }
 float AMonsterBase::GetHPRatio() const { return Health->GetHPRatio(); }
-bool AMonsterBase::IsDead() const { return Health->IsDead(); } // 
+bool AMonsterBase::IsDead() const { return Health->IsDead(); }
 
 void AMonsterBase::HandleDeath(AController* Killer)
 {

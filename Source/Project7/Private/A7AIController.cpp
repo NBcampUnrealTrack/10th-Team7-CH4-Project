@@ -50,7 +50,7 @@ void AA7AIController::OnPossess(APawn* InPawn)
 	}
 	else
 	{
-		UE_LOG(LogTemp, Warning, TEXT("%s: BehaviorTreeAsset이 지정되지 않았습니다."), *Monster->GetName());
+		UE_LOG(LogTemp, Warning, TEXT("%s: BehaviorTree이 지정되지 않았습니다."), *Monster->GetName());
 	}
 }
 
