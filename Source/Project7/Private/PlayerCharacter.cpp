@@ -25,6 +25,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
+#include "InputMappingContext.h"
 #include "TimerManager.h"
 
 APlayerCharacter::APlayerCharacter()
@@ -118,7 +119,14 @@ void APlayerCharacter::SetupLocalPlayerSettings()
 	{
 		if (DefaultMappingContext)
 		{
-			Subsystem->AddMappingContext(DefaultMappingContext, 0);
+			// 우선순위를 높게 등록 -> 다른 IMC 가 같은 키를 써도 캐릭터 입력이 먼저 처리된다
+			Subsystem->AddMappingContext(DefaultMappingContext, MappingContextPriority);
+			UE_LOG(LogTemp, Log, TEXT("[Player] Mapping context added: %s (priority %d)"),
+				*DefaultMappingContext->GetName(), MappingContextPriority);
+		}
+		else
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[Player] DefaultMappingContext is not set in BP_PlayerCharacter."));
 		}
 	}
 
