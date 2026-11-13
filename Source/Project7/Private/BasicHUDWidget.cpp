@@ -3,6 +3,13 @@
 #include "PotionSlotWidget.h"
 #include "GuideInteractionComponent.h"
 #include "Components/Image.h"
+#include "HealthComponent.h"
+#include "Components/ProgressBar.h"
+#include "PotionComponent.h"
+#include "InteractionComponent.h"
+#include "GameFramework/Actor.h"
+
+
 
 // 포션 칸을 왼쪽부터 순서대로 배열에 등록한다.
 void UBasicHUDWidget::NativeOnInitialized()
@@ -116,21 +123,36 @@ void UBasicHUDWidget::NativeConstruct()
 {
     Super::NativeConstruct();
 
-    // 화면에 다시 추가된 경우에도 이벤트를 중복 없이 연결한다.
+    // 도감 상호작용 이벤트를 다시 연결한다.
     if (IsValid(GuideInteractionComponent))
     {
         GuideInteractionComponent->OnInteractionTargetChanged.AddUniqueDynamic(
             this,
-            &UBasicHUDWidget::HandleInteractionTargetChanged
-        );
+            &UBasicHUDWidget::HandleInteractionTargetChanged);
     }
 
-    RefreshInteractionPrompt();
+    // 체력 변경 이벤트를 다시 연결한다.
+    if (IsValid(HealthComponent))
+    {
+        HealthComponent->OnHealthChanged.AddUniqueDynamic(
+            this,
+            &UBasicHUDWidget::HandleHealthChanged);
+    }
+
+    // 현재 체력을 표시한다.
+    RefreshHealthBar();
+
+    // 포션 이벤트와 현재 보유량을 연결한다.
+    SetPotionComponent(PotionComponent.Get());
+
+    // 일반 상호작용 이벤트 연결과 안내 표시를 갱신한다.
+    ConnectGeneralInteraction(GeneralInteractionComponent.Get());
 }
+
 
 void UBasicHUDWidget::NativeDestruct()
 {
-    // 화면에서 제거된 HUD가 대상 변경 이벤트를 받지 않도록 해제한다.
+    // 화면에서 제거된 HUD의 이벤트 연결을 해제한다.
     if (IsValid(GuideInteractionComponent))
     {
         GuideInteractionComponent->OnInteractionTargetChanged.RemoveDynamic(
@@ -139,19 +161,42 @@ void UBasicHUDWidget::NativeDestruct()
         );
     }
 
+    if (IsValid(HealthComponent))
+    {
+        HealthComponent->OnHealthChanged.RemoveDynamic(
+            this,
+            &UBasicHUDWidget::HandleHealthChanged
+        );
+    }
+
+    // 화면에서 제거된 HUD의 포션 이벤트 연결을 해제한다.
+    if (IsValid(PotionComponent))
+    {
+        PotionComponent->OnPotionStateChanged.RemoveDynamic(
+            this, &UBasicHUDWidget::SetPotionState);
+
+        PotionComponent->OnPotionUsed.RemoveDynamic(
+            this, &UBasicHUDWidget::NotifyPotionUsed);
+    }
+    
+    if (IsValid(GeneralInteractionComponent))
+    {
+        GeneralInteractionComponent->OnFocusChanged.RemoveDynamic(
+            this,
+            &UBasicHUDWidget::HandleGeneralInteractionFocusChanged);
+    }
     Super::NativeDestruct();
 }
+
 
 void UBasicHUDWidget::SetGuideInteractionComponent(
     UGuideInteractionComponent* NewComponent)
 {
-    // 이전 플레이어의 컴포넌트에 연결되어 있던 이벤트를 해제한다.
     if (IsValid(GuideInteractionComponent))
     {
         GuideInteractionComponent->OnInteractionTargetChanged.RemoveDynamic(
             this,
-            &UBasicHUDWidget::HandleInteractionTargetChanged
-        );
+            &UBasicHUDWidget::HandleInteractionTargetChanged);
     }
 
     GuideInteractionComponent =
@@ -161,12 +206,18 @@ void UBasicHUDWidget::SetGuideInteractionComponent(
     {
         GuideInteractionComponent->OnInteractionTargetChanged.AddUniqueDynamic(
             this,
-            &UBasicHUDWidget::HandleInteractionTargetChanged
-        );
+            &UBasicHUDWidget::HandleInteractionTargetChanged);
     }
 
-    // 연결 전에 이미 대상이 선택되어 있었다면 바로 표시한다.
-    RefreshInteractionPrompt();
+    // 같은 캐릭터의 일반 상호작용 컴포넌트도 연결한다.
+    AActor* Player = IsValid(GuideInteractionComponent)
+        ? GuideInteractionComponent->GetOwner()
+        : nullptr;
+
+    ConnectGeneralInteraction(
+        IsValid(Player)
+        ? Player->FindComponentByClass<UInteractionComponent>()
+        : nullptr);
 }
 
 void UBasicHUDWidget::HandleInteractionTargetChanged(
@@ -183,14 +234,136 @@ void UBasicHUDWidget::RefreshInteractionPrompt()
         return;
     }
 
-    const bool bShowInteractionPrompt =
+    // 기존 도감 조사 안내.
+    const bool bGuideAvailable =
         IsValid(GuideInteractionComponent)
         && GuideInteractionComponent->CanInteract();
 
-    // 안내 이미지는 마우스 입력을 가로채지 않도록 표시한다.
+    // 상자 등 일반 상호작용 안내.
+    bool bGeneralAvailable = false;
+
+    if (IsValid(GeneralInteractionComponent))
+    {
+        AActor* Target =
+            GeneralInteractionComponent->GetFocusedActor();
+
+        bGeneralAvailable =
+            IsValid(Target)
+            && GeneralInteractionComponent->IsInteractable(Target);
+    }
+
     IM_Interaction->SetVisibility(
-        bShowInteractionPrompt
+        (bGuideAvailable || bGeneralAvailable)
         ? ESlateVisibility::HitTestInvisible
-        : ESlateVisibility::Collapsed
-    );
+        : ESlateVisibility::Collapsed);
+}
+
+void UBasicHUDWidget::SetHealthComponent(UHealthComponent* NewComponent)
+{
+    // 이전 캐릭터의 체력 이벤트 연결을 해제한다.
+    if (IsValid(HealthComponent))
+    {
+        HealthComponent->OnHealthChanged.RemoveDynamic(
+            this,
+            &UBasicHUDWidget::HandleHealthChanged
+        );
+    }
+
+    HealthComponent = IsValid(NewComponent) ? NewComponent : nullptr;
+
+    if (IsValid(HealthComponent))
+    {
+        HealthComponent->OnHealthChanged.AddUniqueDynamic(
+            this,
+            &UBasicHUDWidget::HandleHealthChanged
+        );
+    }
+
+    // 연결하기 전에 변경된 체력도 즉시 반영한다.
+    RefreshHealthBar();
+}
+
+void UBasicHUDWidget::HandleHealthChanged(
+    float CurrentHP,
+    float MaxHP,
+    float Delta)
+{
+    RefreshHealthBar();
+}
+
+void UBasicHUDWidget::RefreshHealthBar()
+{
+    if (!IsValid(PB_PlayerHP))
+    {
+        return;
+    }
+
+    // 체력 컴포넌트가 없으면 빈 체력바로 표시한다.
+    const float HPRatio = IsValid(HealthComponent)
+        ? HealthComponent->GetHPRatio()
+        : 0.0f;
+
+    PB_PlayerHP->SetPercent(FMath::Clamp(HPRatio, 0.0f, 1.0f));
+}
+
+void UBasicHUDWidget::SetPotionComponent(UPotionComponent* NewComponent)
+{
+    if (IsValid(PotionComponent))
+    {
+        PotionComponent->OnPotionStateChanged.RemoveDynamic(
+            this, &UBasicHUDWidget::SetPotionState);
+
+        PotionComponent->OnPotionUsed.RemoveDynamic(
+            this, &UBasicHUDWidget::NotifyPotionUsed);
+    }
+
+    PotionComponent = IsValid(NewComponent) ? NewComponent : nullptr;
+
+    if (IsValid(PotionComponent))
+    {
+        PotionComponent->OnPotionStateChanged.AddUniqueDynamic(
+            this, &UBasicHUDWidget::SetPotionState);
+
+        PotionComponent->OnPotionUsed.AddUniqueDynamic(
+            this, &UBasicHUDWidget::NotifyPotionUsed);
+
+        SetPotionState(
+            PotionComponent->GetRemaining(),
+            PotionComponent->GetCapacity());
+    }
+    else
+    {
+        SetPotionState(0, 0);
+    }
+}
+
+void UBasicHUDWidget::ConnectGeneralInteraction(
+    UInteractionComponent* NewComponent)
+{
+    // 이전 이벤트 연결을 해제한다.
+    if (IsValid(GeneralInteractionComponent))
+    {
+        GeneralInteractionComponent->OnFocusChanged.RemoveDynamic(
+            this,
+            &UBasicHUDWidget::HandleGeneralInteractionFocusChanged);
+    }
+
+    GeneralInteractionComponent =
+        IsValid(NewComponent) ? NewComponent : nullptr;
+
+    if (IsValid(GeneralInteractionComponent))
+    {
+        GeneralInteractionComponent->OnFocusChanged.AddUniqueDynamic(
+            this,
+            &UBasicHUDWidget::HandleGeneralInteractionFocusChanged);
+    }
+
+    RefreshInteractionPrompt();
+}
+
+void UBasicHUDWidget::HandleGeneralInteractionFocusChanged(
+    AActor* NewTarget,
+    const FText& Prompt)
+{
+    RefreshInteractionPrompt();
 }
