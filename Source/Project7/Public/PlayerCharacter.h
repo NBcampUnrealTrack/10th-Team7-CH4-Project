@@ -216,6 +216,12 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
 
+	// 매핑 컨텍스트 우선순위 (숫자가 클수록 먼저 처리)
+	// PlayerController 등 다른 곳에서 같은 키(WASD, 마우스)를 쓰는 IMC 를 추가해도
+	// 플레이어 캐릭터 입력이 먼저 처리되도록 0 보다 크게 둔다.
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
+	int32 MappingContextPriority = 10;
+
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Input")
 	TObjectPtr<UInputAction> MoveAction;
 
