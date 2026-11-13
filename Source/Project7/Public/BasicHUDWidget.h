@@ -4,12 +4,17 @@
 #include "Blueprint/UserWidget.h"
 #include "BasicHUDWidget.generated.h"
 
+
 // 실제 헤더는 cpp에서 포함하고 클래스 이름만 알린다.
 class UPotionSlotWidget;
 
 class UImage;
 class UGuideInteractionComponent;
 class AA7GuideInteractable;
+class UProgressBar;
+class UHealthComponent;
+class UPotionComponent;
+class UInteractionComponent;
 
 // HUD에 전달된 데이터를 각 위젯에 표시한다.
 // 실제 포션 횟수 계산과 회복은 외부 시스템이 담당한다.
@@ -19,6 +24,15 @@ class PROJECT7_API UBasicHUDWidget : public UUserWidget
     GENERATED_BODY()
 
 public:
+
+    // 플레이어의 체력 컴포넌트를 HUD에 연결한다.
+    UFUNCTION(BlueprintCallable, Category = "HUD|Health")
+    void SetHealthComponent(UHealthComponent* NewComponent);
+
+    // 플레이어의 포션 컴포넌트를 HUD에 연결한다.
+    UFUNCTION(BlueprintCallable, Category = "HUD|Potion")
+    void SetPotionComponent(UPotionComponent* NewComponent);
+
     // 게임 시작, 충전, 최대 횟수 변경 시 포션 상태를 갱신한다.
     UFUNCTION(BlueprintCallable, Category = "HUD|Potion")
     void SetPotionState(int32 Remaining, int32 Capacity);
@@ -33,6 +47,26 @@ public:
         UGuideInteractionComponent* NewComponent);
 
 protected:
+
+    // 현재 체력 비율을 표시하는 프로그레스 바.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UProgressBar> PB_PlayerHP;
+
+    // 현재 HUD가 표시할 체력 컴포넌트.
+    UPROPERTY(Transient)
+    TObjectPtr<UHealthComponent> HealthComponent;
+
+    // 피격, 회복, 최대 체력 변경 시 체력바를 갱신한다.
+    UFUNCTION()
+    void HandleHealthChanged(float CurrentHP, float MaxHP, float Delta);
+
+    // 연결된 컴포넌트의 현재 체력을 화면에 반영한다.
+    void RefreshHealthBar();
+
+    // 현재 HUD가 표시할 포션 컴포넌트.
+    UPROPERTY(Transient)
+    TObjectPtr<UPotionComponent> PotionComponent;
+
     // 포션 칸을 왼쪽부터 순서대로 배열에 등록한다.
     virtual void NativeOnInitialized() override;
 
@@ -49,6 +83,18 @@ protected:
     // 현재 HUD에 연결된 플레이어의 상호작용 컴포넌트.
     UPROPERTY(Transient)
     TObjectPtr<UGuideInteractionComponent> GuideInteractionComponent;
+
+    // 상자 등 일반 상호작용 대상의 변경을 받는다.
+    UPROPERTY(Transient)
+    TObjectPtr<UInteractionComponent> GeneralInteractionComponent;
+
+    // 일반 상호작용 이벤트 연결과 초기 안내 상태를 갱신한다.
+    void ConnectGeneralInteraction(UInteractionComponent* NewComponent);
+
+    UFUNCTION()
+    void HandleGeneralInteractionFocusChanged(
+        AActor* NewTarget,
+        const FText& Prompt);
 
     // 대상이 변경되면 안내 이미지 표시 여부를 갱신한다.
     UFUNCTION()
