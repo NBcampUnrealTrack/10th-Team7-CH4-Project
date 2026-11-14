@@ -6,6 +6,8 @@
 #include "Components/ActorComponent.h"
 #include "A7FieldGuideComponent.generated.h"
 
+class UFieldGuideData;
+
 UENUM(BlueprintType)
 enum class EA7GuideStage : uint8
 {
@@ -36,6 +38,7 @@ enum class EA7GuideCategory : uint8
     Collectible UMETA(DisplayName = "Field Collectible"),
     Monster UMETA(DisplayName = "Monster")
 };
+
 
 // 도감 항목 데이터
 USTRUCT(BlueprintType)
@@ -92,6 +95,10 @@ public:
     // 몬스터 처치 횟수가 변경되었을 때 발생
     UPROPERTY(BlueprintAssignable, Category = "Field Guide|Events")
     FA7MonsterKillCountChangedEvent OnMonsterKillCountChanged;
+
+    // 공통 도감 데이터 에셋
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Field Guide")
+    TObjectPtr<UFieldGuideData> FieldGuideData;
 
     // 현재 컴포넌트가 관리하는 도감 항목 목록
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Field Guide")
