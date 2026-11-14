@@ -6,11 +6,23 @@
 
 class UCanvasPanel;
 class UImage;
+class UTextBlock;
+class UTexture2D;
+class UWidget;
 
 UCLASS()
 class PROJECT7_API UCompassWidget : public UUserWidget
 {
     GENERATED_BODY()
+
+public:
+    // 나중에 도감의 추적 버튼에서도 호출할 함수.
+    // 추적 시작에 성공하면 true를 반환한다.
+    UFUNCTION(BlueprintCallable, Category = "Compass|Tracking")
+    bool StartTrackingEntry(FName EntryID);
+
+    UFUNCTION(BlueprintCallable, Category = "Compass|Tracking")
+    void StopTracking();
 
 protected:
     virtual void NativeOnInitialized() override;
@@ -23,36 +35,73 @@ protected:
     UPROPERTY(meta = (BindWidget))
     TObjectPtr<UCanvasPanel> CV_Compass;
 
-    // 디자이너에 배치한 NESW 이미지.
     UPROPERTY(meta = (BindWidget))
     TObjectPtr<UImage> IM_Compass_Line;
 
-    // 양옆에 반복해서 표시할 이미지.
+    // 추적 대상 아이콘.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UImage> IM_Compass_Dot;
+
+    // 위·아래 표시.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UImage> IM_Compass_UpDown;
+
+    // 대상까지 거리.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UTextBlock> T_Compass_Distance;
+
     UPROPERTY(Transient)
     TObjectPtr<UImage> LeftRepeat;
 
     UPROPERTY(Transient)
     TObjectPtr<UImage> RightRepeat;
 
-    // 이미지 전체 크기. 현재 디자이너 설정과 맞춘다.
     UPROPERTY(EditDefaultsOnly, Category = "Compass|Layout")
     FVector2D StripSize = FVector2D(588.0f, 85.0f);
 
-    // N에서 다음 N까지의 가로 이동 거리.
-    // 이미지 양쪽 여백 때문에 전체 이미지 폭과 다를 수 있다.
     UPROPERTY(EditDefaultsOnly, Category = "Compass|Layout",
         meta = (ClampMin = "1.0"))
     float RepeatWidth = 533.3333f;
 
-    // 이미지 중심을 기준으로 N이 있는 가로 위치.
     UPROPERTY(EditDefaultsOnly, Category = "Compass|Layout")
     float NorthOffsetX = -200.0f;
 
-    // 월드에서 북쪽으로 취급할 카메라 Yaw.
-    // 0이면 +X가 북쪽, +Y가 동쪽이다.
     UPROPERTY(EditDefaultsOnly, Category = "Compass|Direction")
     float NorthYaw = 0.0f;
 
+    // 대상이 플레이어보다 위에 있을 때 사용할 이미지.
+    UPROPERTY(EditDefaultsOnly, Category = "Compass|Tracking")
+    TObjectPtr<UTexture2D> UpTexture;
+
+    // 대상이 플레이어보다 아래에 있을 때 사용할 이미지.
+    UPROPERTY(EditDefaultsOnly, Category = "Compass|Tracking")
+    TObjectPtr<UTexture2D> DownTexture;
+
+    // 이 높이 차이보다 작으면 화살표를 숨긴다.
+    UPROPERTY(EditDefaultsOnly, Category = "Compass|Tracking",
+        meta = (ClampMin = "0.0"))
+    float HeightThresholdCm = 150.0f;
+
+    // 아이콘 중심을 기준으로 거리 텍스트의 가로 위치.
+    UPROPERTY(EditDefaultsOnly, Category = "Compass|Tracking")
+    float DistanceOffsetX = 12.0f;
+
+    // 아이콘 중심을 기준으로 높이 화살표의 가로 위치.
+    UPROPERTY(EditDefaultsOnly, Category = "Compass|Tracking")
+    float HeightArrowOffsetX = -24.0f;
+
+    // 테스트할 때만 지정한다. 실제 사용 시에는 None으로 둔다.
+    UPROPERTY(EditDefaultsOnly, Category = "Compass|Test")
+    FName TestTrackingEntryID = NAME_None;
+
 private:
     UImage* CreateRepeatImage();
+
+    void UpdateTracking(float CameraYaw);
+    void HideTracking();
+
+    // 세로 배치는 유지하면서 가로 위치만 설정한다.
+    void SetTrackingWidgetX(UWidget* Widget, float X);
+
+    bool bTestTrackingAttempted = false;
 };
