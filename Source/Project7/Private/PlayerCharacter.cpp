@@ -87,6 +87,8 @@ void APlayerCharacter::BeginPlay()
 {
 	Super::BeginPlay();   // 여기서 모든 컴포넌트의 BeginPlay 가 먼저 실행된다
 
+	bDefaultOrientToMovement = GetCharacterMovement()->bOrientRotationToMovement;
+
 	SetupLocalPlayerSettings();
 
 	HealthComponent->OnDeath.AddDynamic(this, &APlayerCharacter::HandleDeath);
@@ -168,6 +170,10 @@ void APlayerCharacter::UpdateMovementSpeed(float DeltaTime)
 	else if (CharacterState == ECharacterState::DrinkingPotion)
 	{
 		TargetSpeed = DrinkingMoveSpeed;
+	}
+	else if (IsAttackingState())
+	{
+		TargetSpeed = JogSpeed * AttackMoveSpeedScale;
 	}
 
 	MoveComp->MaxWalkSpeed = TargetSpeed;
@@ -304,11 +310,14 @@ bool APlayerCharacter::CanStartAction() const
 
 bool APlayerCharacter::CanMove() const
 {
-	if (CharacterState == ECharacterState::Idle)
+	switch (CharacterState)
 	{
-		return true;
+	case ECharacterState::Idle:           return true;
+	case ECharacterState::DrinkingPotion: return bCanMoveWhileDrinking;
+	case ECharacterState::Attacking:      return bCanMoveWhileAttacking;
+	case ECharacterState::UsingSkill:     return bCanMoveWhileUsingSkill;
+	default:                              return false;
 	}
-	return CharacterState == ECharacterState::DrinkingPotion && bCanMoveWhileDrinking;
 }
 
 void APlayerCharacter::SetCharacterState(ECharacterState NewState)
@@ -320,6 +329,12 @@ void APlayerCharacter::SetCharacterState(ECharacterState NewState)
 
 	const ECharacterState OldState = CharacterState;
 	CharacterState = NewState;
+
+	// 공격 중 이동할 때 몸이 이동 방향으로 돌아가 버리면 엉뚱한 곳을 때리므로,
+	// 공격 상태 동안은 "이동 방향으로 회전" 을 끄고 공격 방향을 유지한다.
+	GetCharacterMovement()->bOrientRotationToMovement =
+		(bKeepFacingWhileAttacking && IsAttackingState()) ? false : bDefaultOrientToMovement;
+
 	OnCharacterStateChanged.Broadcast(OldState, NewState);
 }
 

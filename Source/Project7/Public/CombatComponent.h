@@ -60,9 +60,15 @@ public:
 	void OpenComboWindow();
 	void CloseComboWindow();
 
+	// Attack Hit 노티파이 시작. 원거리 공격이면 여기서 투사체를 발사한다.
 	void BeginHitWindow();
 	void TickHitWindow();
 	void EndHitWindow();
+
+	/* ================= 투사체에서 호출 ================= */
+
+	// 투사체가 대상에 닿았을 때. 실제로 데미지를 줬으면 true (죽은 적이면 false -> 투사체가 통과)
+	bool ApplyProjectileHit(AActor* Target, const FVector& HitLocation, float Damage, float Knockback, const FVector& Direction);
 
 	/* ================= 캐릭터에서 호출 ================= */
 
@@ -137,7 +143,17 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combat|Feel")
 	FName NoKnockbackTag = TEXT("NoKnockback");
 
-	// 판정 구체를 화면에 그린다 (판정 범위 맞출 때 켜기)
+	/* ================= 원거리 조준 ================= */
+
+	// true: 카메라가 보는 방향으로 쏜다 / false: 이동 입력 방향(없으면 캐릭터 정면)으로 쏜다
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combat|Ranged")
+	bool bAimWithCamera = true;
+
+	// 자동 조준: 조준 방향 기준 좌우 이 각도 안에 있는 몬스터를 노린다 (0 = 끄기)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combat|Ranged", meta = (ClampMin = "0.0", ClampMax = "90.0"))
+	float AutoAimAngle = 35.0f;
+
+	// 판정 구체 / 조준선을 화면에 그린다 (판정 범위 맞출 때 켜기)
 	UPROPERTY(EditAnywhere, Category = "Combat|Debug")
 	bool bDrawHitDebug = false;
 
@@ -152,7 +168,20 @@ private:
 	FVector GetHitLocation() const;
 
 	void ApplyHit(AActor* Target, const FVector& HitLocation);
-	void StartHitStop(AActor* Target);
+
+	// 근접 / 원거리 공통 타격 처리. 데미지를 줬으면 true
+	bool ApplyHitCommon(AActor* Target, const FVector& HitLocation, float Damage, float Knockback,
+		const FVector& KnockbackDir, bool bHitStopSelf);
+
+	// 원거리
+	bool IsRangedAttack() const;
+	FVector GetAimIntentDirection() const;
+	AActor* FindAutoAimTarget(const FVector& Origin, const FVector& AimDir, float Range) const;
+	FVector GetMuzzleLocation() const;
+	void FaceTowards(const FVector& Direction) const;
+	void FireProjectiles();
+
+	void StartHitStop(AActor* Target, bool bIncludeSelf = true);
 	void EndHitStop();
 
 	const FSkillData* GetSkillData(EAttackType SkillType) const;
@@ -172,6 +201,10 @@ private:
 	bool bHitWindowActive = false;
 	FVector LastHitLocation = FVector::ZeroVector;
 	TSet<TWeakObjectPtr<AActor>> HitActorsThisWindow;
+
+	// 원거리: 공격 시작 때 정한 조준 대상 / 방향
+	TWeakObjectPtr<AActor> AimTarget;
+	FVector AimDirection = FVector::ForwardVector;
 
 	// 히트스톱
 	FTimerHandle HitStopTimerHandle;

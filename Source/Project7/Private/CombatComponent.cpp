@@ -3,7 +3,11 @@
 #include "StatComponent.h"
 #include "A7GameInstance.h"
 #include "HealthComponent.h"
+#include "PlayerProjectile.h"
+#include "AnimNotifies.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSequenceBase.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Camera/CameraShakeBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
@@ -13,6 +17,46 @@
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "DrawDebugHelpers.h"
+
+namespace
+{
+	bool HasAttackHitNotify(const TArray<FAnimNotifyEvent>& Notifies)
+	{
+		for (const FAnimNotifyEvent& Notify : Notifies)
+		{
+			if (Notify.NotifyStateClass && Notify.NotifyStateClass->IsA<UAnimNotifyState_AttackHit>())
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// 몽타주(또는 몽타주 안의 애니메이션)에 Attack Hit 노티파이가 있는지
+	bool MontageHasAttackHitNotify(const UAnimMontage* Montage)
+	{
+		if (!Montage)
+		{
+			return false;
+		}
+		if (HasAttackHitNotify(Montage->Notifies))
+		{
+			return true;
+		}
+		for (const FSlotAnimationTrack& Slot : Montage->SlotAnimTracks)
+		{
+			for (const FAnimSegment& Segment : Slot.AnimTrack.AnimSegments)
+			{
+				const UAnimSequenceBase* Anim = Segment.GetAnimReference();
+				if (Anim && HasAttackHitNotify(Anim->Notifies))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+}
 
 UCombatComponent::UCombatComponent()
 {
@@ -135,10 +179,252 @@ bool UCombatComponent::StartAttack(const FAttackData& Data, ECharacterState Stat
 	bComboQueued = false;
 	bHitWindowActive = false;
 
-	// 공격 직전에 입력 방향으로 몸을 돌린다 (원하는 방향으로 때리기)
-	Char->FaceMovementInputDirection();
+	if (Data.ProjectileClass)
+	{
+		// 원거리: 조준 방향(카메라) 근처의 몬스터를 찾아 그쪽으로 몸을 돌린다
+		const FVector Intent = GetAimIntentDirection();
+		AActor* Target = FindAutoAimTarget(Char->GetActorLocation(), Intent, Data.MaxRange);
+		AimTarget = Target;
 
-	return Char->PlayActionMontage(Data.Montage, State, Data.PlayRate, Data.bSuperArmor);
+		AimDirection = Intent;
+		if (Target)
+		{
+			const FVector ToTarget = (Target->GetActorLocation() - Char->GetActorLocation()).GetSafeNormal2D();
+			if (!ToTarget.IsNearlyZero())
+			{
+				AimDirection = ToTarget;
+			}
+		}
+		FaceTowards(AimDirection);
+	}
+	else
+	{
+		// 근접: 공격 직전에 입력 방향으로 몸을 돌린다 (원하는 방향으로 때리기)
+		AimTarget = nullptr;
+		Char->FaceMovementInputDirection();
+	}
+
+	if (!Char->PlayActionMontage(Data.Montage, State, Data.PlayRate, Data.bSuperArmor))
+	{
+		return false;
+	}
+
+	// 몽타주에 Attack Hit 노티파이가 없으면 발사 타이밍을 알 수 없으니 바로 쏜다 (테스트용)
+	if (Data.ProjectileClass && !MontageHasAttackHitNotify(Data.Montage))
+	{
+		FireProjectiles();
+	}
+	return true;
+}
+
+/* ============================== 원거리 ============================== */
+
+bool UCombatComponent::IsRangedAttack() const
+{
+	return CurrentAttack.ProjectileClass != nullptr;
+}
+
+FVector UCombatComponent::GetAimIntentDirection() const
+{
+	const APlayerCharacter* Char = GetOwnerCharacter();
+	if (!Char)
+	{
+		return FVector::ForwardVector;
+	}
+
+	// 카메라가 보는 수평 방향
+	if (bAimWithCamera && Char->GetController())
+	{
+		return FRotator(0.0f, Char->GetControlRotation().Yaw, 0.0f).Vector();
+	}
+
+	// 이동 입력 방향 (가속 방향 = 지금 누르고 있는 방향)
+	const FVector InputDir = Char->GetCharacterMovement()->GetCurrentAcceleration().GetSafeNormal2D();
+	return InputDir.IsNearlyZero() ? Char->GetActorForwardVector().GetSafeNormal2D() : InputDir;
+}
+
+AActor* UCombatComponent::FindAutoAimTarget(const FVector& Origin, const FVector& AimDir, float Range) const
+{
+	UWorld* World = GetWorld();
+	AActor* Owner = GetOwner();
+	if (AutoAimAngle <= 0.0f || !World || !Owner)
+	{
+		return nullptr;
+	}
+
+	TArray<FOverlapResult> Overlaps;
+	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(AutoAim), false, Owner);
+	World->OverlapMultiByObjectType(Overlaps, Origin, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeSphere(Range), QueryParams);
+
+	const FVector Forward = AimDir.GetSafeNormal2D();
+	const float CosLimit = FMath::Cos(FMath::DegreesToRadians(AutoAimAngle));
+
+	AActor* Best = nullptr;
+	float BestScore = TNumericLimits<float>::Max();
+	TSet<AActor*> Checked;
+
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		AActor* Candidate = Overlap.GetActor();
+		if (!IsValid(Candidate) || Candidate == Owner || Checked.Contains(Candidate))
+		{
+			continue;
+		}
+		Checked.Add(Candidate);
+
+		// 체력이 있고 살아있는 대상만 (몬스터 / 보스). 플레이어는 제외
+		const UHealthComponent* Health = Candidate->FindComponentByClass<UHealthComponent>();
+		if (!Health || Health->IsDead() || Candidate->IsA<APlayerCharacter>())
+		{
+			continue;
+		}
+
+		const FVector ToTarget = Candidate->GetActorLocation() - Origin;
+		const float Dist = ToTarget.Size();
+		const float Cos = FVector::DotProduct(Forward, ToTarget.GetSafeNormal2D());
+		if (Dist > Range || Cos < CosLimit)
+		{
+			continue;
+		}
+
+		// 벽 / 지형 뒤에 숨은 적은 제외
+		FCollisionQueryParams LosParams(SCENE_QUERY_STAT(AutoAimLOS), false, Owner);
+		LosParams.AddIgnoredActor(Candidate);
+		if (World->LineTraceTestByObjectType(Origin, Candidate->GetActorLocation(),
+			FCollisionObjectQueryParams(ECC_WorldStatic), LosParams))
+		{
+			continue;
+		}
+
+		// 조준선에 가까울수록, 가까이 있을수록 우선
+		const float Score = (1.0f - Cos) * 2.0f + Dist / Range;
+		if (Score < BestScore)
+		{
+			BestScore = Score;
+			Best = Candidate;
+		}
+	}
+	return Best;
+}
+
+FVector UCombatComponent::GetMuzzleLocation() const
+{
+	const ACharacter* Char = Cast<ACharacter>(GetOwner());
+	if (!Char)
+	{
+		return FVector::ZeroVector;
+	}
+
+	const USkeletalMeshComponent* Mesh = Char->GetMesh();
+	if (!CurrentAttack.MuzzleSocket.IsNone() && Mesh && Mesh->DoesSocketExist(CurrentAttack.MuzzleSocket))
+	{
+		return Mesh->GetSocketLocation(CurrentAttack.MuzzleSocket);
+	}
+	return Char->GetActorTransform().TransformPosition(CurrentAttack.ProjectileSpawnOffset);
+}
+
+void UCombatComponent::FaceTowards(const FVector& Direction) const
+{
+	AActor* Owner = GetOwner();
+	const FVector Flat = Direction.GetSafeNormal2D();
+	if (Owner && !Flat.IsNearlyZero())
+	{
+		Owner->SetActorRotation(FRotator(0.0f, Flat.Rotation().Yaw, 0.0f));
+	}
+}
+
+void UCombatComponent::FireProjectiles()
+{
+	APlayerCharacter* Char = GetOwnerCharacter();
+	UStatComponent* Stat = GetStat();
+	UWorld* World = GetWorld();
+	if (!Char || !Stat || !World || !CurrentAttack.ProjectileClass)
+	{
+		return;
+	}
+
+	// 공격 시작 때 노린 대상이 그 사이 죽었으면 다시 찾는다
+	AActor* Target = AimTarget.Get();
+	if (Target)
+	{
+		const UHealthComponent* Health = Target->FindComponentByClass<UHealthComponent>();
+		if (!Health || Health->IsDead())
+		{
+			Target = nullptr;
+		}
+	}
+	if (!Target)
+	{
+		Target = FindAutoAimTarget(Char->GetActorLocation(), AimDirection, CurrentAttack.MaxRange);
+		AimTarget = Target;
+	}
+	if (Target)
+	{
+		const FVector ToTarget = (Target->GetActorLocation() - Char->GetActorLocation()).GetSafeNormal2D();
+		if (!ToTarget.IsNearlyZero())
+		{
+			AimDirection = ToTarget;
+		}
+	}
+
+	// 이동하면서 쏘는 중이어도 발사 순간에는 조준 방향을 본다
+	FaceTowards(AimDirection);
+
+	const FVector Muzzle = GetMuzzleLocation();
+
+	// 대상이 있으면 높이까지 맞춰서 정확히 그쪽으로, 없으면 수평으로
+	FVector BaseDir = AimDirection;
+	if (Target)
+	{
+		const FVector ToTarget3D = (Target->GetActorLocation() - Muzzle).GetSafeNormal();
+		if (!ToTarget3D.IsNearlyZero())
+		{
+			BaseDir = ToTarget3D;
+		}
+	}
+
+	const float Damage = Stat->GetAttack() * CurrentAttack.DamageMultiplier * CurrentDamageScale;
+	const int32 Count = FMath::Max(CurrentAttack.ProjectileCount, 1);
+
+	for (int32 i = 0; i < Count; ++i)
+	{
+		// 여러 발이면 부채꼴로 고르게 퍼뜨린다
+		const float YawOffset = (Count > 1)
+			? FMath::Lerp(-CurrentAttack.SpreadAngle * 0.5f, CurrentAttack.SpreadAngle * 0.5f, static_cast<float>(i) / (Count - 1))
+			: 0.0f;
+		const FVector Dir = BaseDir.RotateAngleAxis(YawOffset, FVector::UpVector);
+		const FTransform SpawnTransform(Dir.Rotation(), Muzzle);
+
+		APlayerProjectile* Projectile = World->SpawnActorDeferred<APlayerProjectile>(CurrentAttack.ProjectileClass,
+			SpawnTransform, Char, Char, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (!Projectile)
+		{
+			continue;
+		}
+
+		// 한 발일 때만 유도 (부채꼴이 한 점으로 모이지 않도록)
+		Projectile->InitProjectile(this, Dir, Damage, CurrentAttack.KnockbackStrength, CurrentAttack.ProjectileSpeed,
+			CurrentAttack.MaxRange, CurrentAttack.bPierce, Count == 1 ? Target : nullptr);
+		Projectile->FinishSpawning(SpawnTransform);
+
+		if (bDrawHitDebug)
+		{
+			DrawDebugLine(World, Muzzle, Muzzle + Dir * CurrentAttack.MaxRange, FColor::Cyan, false, 1.0f, 0, 1.5f);
+		}
+	}
+
+	if (bDrawHitDebug && Target)
+	{
+		DrawDebugSphere(World, Target->GetActorLocation(), 40.0f, 12, FColor::Yellow, false, 1.0f);
+	}
+}
+
+bool UCombatComponent::ApplyProjectileHit(AActor* Target, const FVector& HitLocation, float Damage, float Knockback,
+	const FVector& Direction)
+{
+	// 투사체는 멀리서 맞으므로 히트스톱은 맞은 적에게만 (내 애니메이션은 멈추지 않음)
+	return ApplyHitCommon(Target, HitLocation, Damage, Knockback, Direction.GetSafeNormal2D(), false);
 }
 
 /* ============================== 콤보 ============================== */
@@ -206,6 +492,14 @@ FVector UCombatComponent::GetHitLocation() const
 
 void UCombatComponent::BeginHitWindow()
 {
+	// 원거리 공격: 노티파이 시작 순간 = 발사 순간 (근접 판정은 하지 않음)
+	if (IsRangedAttack())
+	{
+		bHitWindowActive = false;
+		FireProjectiles();
+		return;
+	}
+
 	bHitWindowActive = true;
 	HitActorsThisWindow.Reset();
 	LastHitLocation = GetHitLocation();
@@ -296,28 +590,40 @@ void UCombatComponent::ApplyHit(AActor* Target, const FVector& HitLocation)
 		return;
 	}
 
+	// 최종 데미지 = 공격력 x 공격 배율 x (스킬 강화 배율)
+	const float Damage = Stat->GetAttack() * CurrentAttack.DamageMultiplier * CurrentDamageScale;
+
+	// 넉백 방향: 나 -> 적
+	const FVector Dir = (Target->GetActorLocation() - Char->GetActorLocation()).GetSafeNormal2D();
+
+	ApplyHitCommon(Target, HitLocation, Damage, CurrentAttack.KnockbackStrength, Dir, true);
+}
+
+bool UCombatComponent::ApplyHitCommon(AActor* Target, const FVector& HitLocation, float Damage, float Knockback,
+	const FVector& KnockbackDir, bool bHitStopSelf)
+{
+	APlayerCharacter* Char = GetOwnerCharacter();
+	if (!Char || !IsValid(Target))
+	{
+		return false;
+	}
+
 	// 이미 죽은 적은 무시 (팀원의 HealthComponent 사용)
 	UHealthComponent* TargetHealth = Target->FindComponentByClass<UHealthComponent>();
 	if (TargetHealth && TargetHealth->IsDead())
 	{
-		return;
+		return false;
 	}
-
-	// 최종 데미지 = 공격력 x 공격 배율 x (스킬 강화 배율)
-	const float Damage = Stat->GetAttack() * CurrentAttack.DamageMultiplier * CurrentDamageScale;
 
 	// 언리얼 기본 데미지 시스템 -> 대상의 OnTakeAnyDamage -> HealthComponent 가 체력 감소
 	UGameplayStatics::ApplyDamage(Target, Damage, Char->GetController(), Char, UDamageType::StaticClass());
 
 	// 넉백 (태그로 제외 가능)
-	if (CurrentAttack.KnockbackStrength > 0.0f && !Target->ActorHasTag(NoKnockbackTag))
+	if (Knockback > 0.0f && !KnockbackDir.IsNearlyZero() && !Target->ActorHasTag(NoKnockbackTag))
 	{
 		if (ACharacter* TargetChar = Cast<ACharacter>(Target))
 		{
-			FVector Dir = Target->GetActorLocation() - Char->GetActorLocation();
-			Dir.Z = 0.0f;
-			Dir.Normalize();
-			TargetChar->LaunchCharacter(Dir * CurrentAttack.KnockbackStrength + FVector(0, 0, 80.0f), true, false);
+			TargetChar->LaunchCharacter(KnockbackDir * Knockback + FVector(0, 0, 80.0f), true, false);
 		}
 	}
 
@@ -329,7 +635,7 @@ void UCombatComponent::ApplyHit(AActor* Target, const FVector& HitLocation)
 			PC->ClientStartCameraShake(HitCameraShake);
 		}
 	}
-	StartHitStop(Target);
+	StartHitStop(Target, bHitStopSelf);
 
 	Char->NotifyHitEnemy(Target, HitLocation, Damage);
 	OnHitEnemy.Broadcast(Target, Damage);
@@ -339,9 +645,10 @@ void UCombatComponent::ApplyHit(AActor* Target, const FVector& HitLocation)
 	{
 		OnEnemyKilled.Broadcast(Target);
 	}
+	return true;
 }
 
-void UCombatComponent::StartHitStop(AActor* Target)
+void UCombatComponent::StartHitStop(AActor* Target, bool bIncludeSelf)
 {
 	if (HitStopDuration <= 0.0f)
 	{
@@ -350,9 +657,12 @@ void UCombatComponent::StartHitStop(AActor* Target)
 
 	// CustomTimeDilation: 이 액터만 시간이 느리게 흐른다 (애니메이션도 같이 느려짐)
 	// 월드 타이머는 영향을 받지 않으므로 HitStopDuration 후 정확히 복구된다.
-	AActor* Owner = GetOwner();
-	Owner->CustomTimeDilation = HitStopTimeDilation;
-	HitStopActors.AddUnique(Owner);
+	if (bIncludeSelf)
+	{
+		AActor* Owner = GetOwner();
+		Owner->CustomTimeDilation = HitStopTimeDilation;
+		HitStopActors.AddUnique(Owner);
+	}
 
 	if (IsValid(Target))
 	{
