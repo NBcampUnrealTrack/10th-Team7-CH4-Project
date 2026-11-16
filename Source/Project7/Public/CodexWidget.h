@@ -4,85 +4,124 @@
 #include "Blueprint/UserWidget.h"
 #include "CodexWidget.generated.h"
 
-class UImage;
-class UTexture2D;
 class UA7FieldGuideComponent;
-class UTextBlock;
+class UCodexEntrySlotWidget;
+class UCodexDetailWidget;
+class UUniformGridPanel;
+class UButton;
 
 // ESC 입력 시 화면을 관리하는 쪽에 닫기를 요청한다.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FCodexCloseRequested);
 
-// 도시 쥐의 등록 여부에 따라 선택된 아이콘을 표시한다.
 UCLASS()
 class PROJECT7_API UCodexWidget : public UUserWidget
 {
     GENERATED_BODY()
 
 public:
-    // 도감 닫기와 입력 복귀를 외부에 요청한다.
+    // 기존 BP의 도감 닫기 연결을 그대로 사용한다.
     UPROPERTY(BlueprintAssignable, Category = "Codex|Events")
     FCodexCloseRequested OnCloseRequested;
 
     // 플레이어의 실제 도감 기록을 연결한다.
     UFUNCTION(BlueprintCallable, Category = "Codex")
-    void SetFieldGuideComponent(UA7FieldGuideComponent* NewComponent);
+    void SetFieldGuideComponent(
+        UA7FieldGuideComponent* NewComponent
+    );
 
-    // 현재 등록 여부를 아이콘에 반영한다.
+    // 현재 목록의 발견·선택 상태와 상세 정보를 갱신한다.
     UFUNCTION(BlueprintCallable, Category = "Codex")
     void RefreshEntry();
 
+    // 현재 도감 데이터로 목록을 다시 생성한다.
+    UFUNCTION(BlueprintCallable, Category = "Codex")
+    void RebuildEntryList();
+
+    // 자동으로 열 때 선택할 항목을 지정한다.
+    // 이미 열린 상태라면 해당 항목으로 선택만 변경한다.
+    UFUNCTION(BlueprintCallable, Category = "Codex")
+    void SelectEntryForOpen(FName EntryID);
+
 protected:
-    // ESC 입력을 받을 수 있도록 설정한다.
     virtual void NativeOnInitialized() override;
-
-    // 도감이 열릴 때 등록 이벤트를 연결하고 아이콘을 갱신한다.
     virtual void NativeConstruct() override;
-
-    // 도감이 닫힐 때 등록 이벤트 연결을 해제한다.
     virtual void NativeDestruct() override;
 
-    // 도감에 포커스가 있을 때 ESC 입력을 처리한다.
-    virtual FReply NativeOnKeyDown(
-        const FGeometry& InGeometry,
-        const FKeyEvent& InKeyEvent) override;
+    // 이미 진행 중인 추적 상태도 열린 도감에 반영한다.
+    virtual void NativeTick(
+        const FGeometry& MyGeometry,
+        float InDeltaTime
+    ) override;
 
-    // 위젯 BP에서 Test_Mouse로 설정한다.
+    // 목록 버튼에 포커스가 있어도 ESC 닫기를 먼저 처리한다.
+    virtual FReply NativeOnPreviewKeyDown(
+        const FGeometry& InGeometry,
+        const FKeyEvent& InKeyEvent
+    ) override;
+
+    // 항목 슬롯을 넣을 목록 패널.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UUniformGridPanel> UG_Entries;
+
+    // 부모 도감에 배치한 상세 위젯.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UCodexDetailWidget> UI_CodexDetail;
+
+    // Class Defaults에서 WBP_CodexEntrySlot을 지정한다.
+    UPROPERTY(EditDefaultsOnly, Category = "Codex|List")
+    TSubclassOf<UCodexEntrySlotWidget> EntrySlotClass;
+
+    // 한 줄에 표시할 아이콘 수.
+    UPROPERTY(EditDefaultsOnly, Category = "Codex|List",
+        meta = (ClampMin = "1"))
+    int32 ColumnCount = 3;
+
+    // 처음 선택할 항목. 없으면 목록의 첫 항목을 선택한다.
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Codex")
     FName SelectedEntryID = NAME_None;
 
-    // 첫 번째 칸에 배치한 이미지 위젯.
-    UPROPERTY(meta = (BindWidget))
-    TObjectPtr<UImage> IM_CodexEntry;
-
-    // 등록된 항목의 이름. 미등록 상태에서는 물음표를 표시한다.
-    UPROPERTY(meta = (BindWidget))
-    TObjectPtr<UTextBlock> T_DisplayName;
-
-    // 등록 후 공개할 상세 설명.
-    UPROPERTY(meta = (BindWidget))
-    TObjectPtr<UTextBlock> T_Description;
-
-    // 등록 전에도 표시할 위치 힌트.
-    UPROPERTY(meta = (BindWidget))
-    TObjectPtr<UTextBlock> T_LocationHint;
-
-    // 미등록 상태에서 사용할 선택된 물음표 이미지.
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Codex|Images")
-    TObjectPtr<UTexture2D> UnknownSelectedTexture;
-
-    // 등록 완료 상태에서 사용할 선택된 완료 이미지.
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Codex|Images")
-    TObjectPtr<UTexture2D> CompleteSelectedTexture;
-
-    // 플레이어의 도감 등록 기록.
+    // 실제 플레이어의 등록 기록.
     UPROPERTY(Transient)
     TObjectPtr<UA7FieldGuideComponent> FieldGuideComponent;
 
-    // 현재 항목이 등록되면 아이콘을 갱신한다.
+    // 도감 오른쪽 위 닫기 버튼.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UButton> BTN_ESC;
+
+private:
+    // 생성한 슬롯을 항목 ID로 관리한다.
+    UPROPERTY(Transient)
+    TMap<FName, TObjectPtr<UCodexEntrySlotWidget>> EntrySlots;
+
+    // 슬롯에서 전달한 클릭 이벤트.
+    UFUNCTION()
+    void HandleEntryClicked(FName EntryID);
+
+    // 새로운 항목이 등록되면 화면을 갱신한다.
     UFUNCTION()
     void HandleGuideEntryRegistered(FName EntryID);
 
-private:
-    // ESC를 누르고 있을 때 닫기 요청이 반복되는 것을 막는다.
+    void BindGuideEvents();
+    void UnbindGuideEvents();
+
+    bool bScreenConstructed = false;
     bool bCloseRequested = false;
+
+    // 전체 목록을 매 프레임 갱신하지 않도록 간격을 둔다.
+    float RefreshElapsed = 0.0f;
+
+    // 상세 화면의 추적 버튼 요청을 처리한다.
+    UFUNCTION()
+    void HandleGuideRequested();
+
+    // 미발견 오브젝트의 목록 거리를 갱신한다.
+    void RefreshEntryDistances();
+
+    // C 키와 닫기 버튼이 공통으로 사용하는 닫기 요청.
+    UFUNCTION()
+    void RequestClose();
+
+    // 자동 열기에서 지정한 항목.
+    // 다음 화면 구성 때 한 번 사용하고 초기화한다.
+    FName PendingOpenEntryID = NAME_None;
 };

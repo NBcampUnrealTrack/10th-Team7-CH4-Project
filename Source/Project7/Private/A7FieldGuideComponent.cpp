@@ -3,6 +3,7 @@
 #include "A7FieldGuideComponent.h"
 #include "A7GameMode.h"
 #include "A7GameInstance.h"
+#include "FieldGuideData.h"
 
 UA7FieldGuideComponent::UA7FieldGuideComponent()
 {
@@ -474,6 +475,11 @@ bool UA7FieldGuideComponent::SyncCurrentStageProgress()
 void UA7FieldGuideComponent::BeginPlay()
 {
     Super::BeginPlay();
+
+    if (FieldGuideData)
+    {
+        GuideEntries = FieldGuideData->Entries;
+    }
 
     UWorld* World = GetWorld();
 
