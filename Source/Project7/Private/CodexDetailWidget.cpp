@@ -4,37 +4,63 @@
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
 #include "Engine/Font.h"
+#include "Engine/Texture2D.h"
 #include "Engine/UserInterfaceSettings.h"
 #include "Fonts/SlateFontInfo.h"
+#include "Components/Button.h"
+#include "Components/CanvasPanel.h"
 
-// 디자이너와 게임 화면에 초기 표시 상태를 반영한다.
-void UCodexDetailWidget::NativePreConstruct()
-{
-    Super::NativePreConstruct();
-
-    RefreshBonusStat();
-    RefreshTrackingAnimation();
-}
-
-// 위젯이 화면에 구성되면 현재 추적 상태를 반영한다.
 void UCodexDetailWidget::NativeConstruct()
 {
     Super::NativeConstruct();
 
     bTrackingAnimationReady = true;
 
+    if (BTN_Guide)
+    {
+        // 다시 열어도 클릭 이벤트가 중복 연결되지 않도록 한다.
+        BTN_Guide->OnClicked.AddUniqueDynamic(
+            this,
+            &UCodexDetailWidget::HandleGuideButtonClicked
+        );
+    }
+
     if (IM_Guide_Button_Tracking_Rotation)
     {
-        // 이미지 자신의 중심을 기준으로 회전한다.
         IM_Guide_Button_Tracking_Rotation->SetRenderTransformPivot(
             FVector2D(0.5f, 0.5f)
         );
     }
 
+    RefreshGuideButton();
     RefreshTrackingAnimation();
 }
 
-// 도감 화면이 제거되면 애니메이션을 정지한다.
+// 디자이너에서는 회전 이미지를 보여 위치를 편집할 수 있게 한다.
+// 게임에서는 실제 추적 상태에 따라 표시한다.
+void UCodexDetailWidget::NativePreConstruct()
+{
+    Super::NativePreConstruct();
+
+    RefreshBonusStat();
+
+    if (IsDesignTime())
+    {
+        if (IM_Guide_Button_Tracking_Rotation)
+        {
+            IM_Guide_Button_Tracking_Rotation->SetVisibility(
+                ESlateVisibility::HitTestInvisible
+            );
+        }
+
+        return;
+    }
+
+    RefreshGuideButton();
+    RefreshTrackingAnimation();
+}
+
+// 화면이 제거되면 애니메이션을 정지한다.
 void UCodexDetailWidget::NativeDestruct()
 {
     bTrackingAnimationReady = false;
@@ -47,7 +73,7 @@ void UCodexDetailWidget::NativeDestruct()
     Super::NativeDestruct();
 }
 
-// 선택한 도감 항목의 보너스 종류를 받아 화면을 갱신한다.
+// 선택한 항목의 보너스 종류를 전달받는다.
 void UCodexDetailWidget::SetBonusStatType(
     ECodexBonusStatType NewType
 )
@@ -57,18 +83,22 @@ void UCodexDetailWidget::SetBonusStatType(
     RefreshBonusStat();
 }
 
-// 현재 상세 화면에 표시하는 항목의 추적 여부를 전달받는다.
-// 추적 중지·수집 완료·추적하지 않는 항목 선택 시 false를 전달한다.
+// 실제 추적 상태를 전달받아 버튼과 회전 표시를 맞춘다.
 void UCodexDetailWidget::SetSelectedEntryTracking(
     bool bNewTracking
 )
 {
-    bSelectedEntryTracking = bNewTracking;
+    // 수집품·몬스터와 발견 완료한 항목은 추적 표시하지 않는다.
+    bSelectedEntryTracking =
+        bNewTracking &&
+        bSelectedEntryIsObject &&
+        !bSelectedEntryCollected;
 
+    RefreshGuideButton();
     RefreshTrackingAnimation();
 }
 
-// 하나의 텍스트 위젯으로 보너스 이름과 색상을 변경한다.
+// 보너스 이름과 색상, 폰트를 변경한다.
 void UCodexDetailWidget::RefreshBonusStat()
 {
     if (!T_Bonus_Stat)
@@ -83,42 +113,35 @@ void UCodexDetailWidget::RefreshBonusStat()
     switch (BonusStatType)
     {
     case ECodexBonusStatType::Health:
-        StatName = NSLOCTEXT(
-            "Codex", "BonusHealth", "체력"
-        );
+        StatName = NSLOCTEXT("Codex", "BonusHealth", "체력");
         StatColor = FColor::FromHex(TEXT("E65555FF"));
         break;
 
     case ECodexBonusStatType::Attack:
-        StatName = NSLOCTEXT(
-            "Codex", "BonusAttack", "공격력"
-        );
+        StatName = NSLOCTEXT("Codex", "BonusAttack", "공격력");
         StatColor = FColor::FromHex(TEXT("55A3E6FF"));
         break;
 
     case ECodexBonusStatType::Defense:
-        StatName = NSLOCTEXT(
-            "Codex", "BonusDefense", "방어력"
-        );
+        StatName = NSLOCTEXT("Codex", "BonusDefense", "방어력");
         StatColor = FColor::FromHex(TEXT("2BAF98FF"));
         break;
 
     default:
-        // 보너스가 없는 항목은 보너스 문구를 숨긴다.
+        // 보너스가 없는 항목은 문구를 숨긴다.
         bHasBonus = false;
         break;
     }
 
-    // 기존 폰트의 외곽선 등 설정은 유지한다.
+    // 기존 외곽선 등 폰트 설정은 유지한다.
     FSlateFontInfo FontInfo = T_Bonus_Stat->GetFont();
 
-    // Class Defaults에서 지정한 레코체 Font 에셋을 적용한다.
     if (BonusFont)
     {
         FontInfo.FontObject = BonusFont.Get();
     }
 
-    // 디자이너에 표시되는 폰트 크기가 25가 되도록 환산한다.
+    // 디자이너 표시 크기가 25가 되도록 환산한다.
     const UUserInterfaceSettings* UISettings =
         GetDefault<UUserInterfaceSettings>();
 
@@ -143,7 +166,7 @@ void UCodexDetailWidget::RefreshBonusStat()
 
     T_Bonus_Stat->SetVisibility(BonusVisibility);
 
-    // 뒤쪽 일반 문구는 기존 폰트와 색상을 유지한다.
+    // 뒤쪽 문구는 기존 폰트와 색상을 유지한다.
     if (T_Bonus_Normal)
     {
         T_Bonus_Normal->SetVisibility(BonusVisibility);
@@ -151,7 +174,6 @@ void UCodexDetailWidget::RefreshBonusStat()
 }
 
 // 추적 상태에 맞춰 회전 이미지와 애니메이션을 갱신한다.
-// 회전 각도는 코드로 계산하지 않고 제작한 애니메이션을 사용한다.
 void UCodexDetailWidget::RefreshTrackingAnimation()
 {
     if (!IM_Guide_Button_Tracking_Rotation)
@@ -161,14 +183,13 @@ void UCodexDetailWidget::RefreshTrackingAnimation()
 
     if (!bSelectedEntryTracking)
     {
-        // 추적하지 않는 항목을 표시하면 재생을 멈춘다.
+        // 추적 중이 아니면 정지한 뒤 숨긴다.
         if (AN_Guide_Button_Rotation &&
             IsAnimationPlaying(AN_Guide_Button_Rotation))
         {
             StopAnimation(AN_Guide_Button_Rotation);
         }
 
-        // 정지 후 숨겨서 원래 상태 복원의 영향을 피한다.
         IM_Guide_Button_Tracking_Rotation->SetVisibility(
             ESlateVisibility::Collapsed
         );
@@ -176,13 +197,12 @@ void UCodexDetailWidget::RefreshTrackingAnimation()
         return;
     }
 
-    // 회전 이미지가 버튼 클릭을 가로막지 않도록 한다.
+    // 이미지가 버튼 클릭을 가로막지 않도록 한다.
     IM_Guide_Button_Tracking_Rotation->SetVisibility(
         ESlateVisibility::HitTestInvisible
     );
 
     // 디자이너에서는 자동 재생하지 않는다.
-    // 실제 위젯 구성이 완료된 뒤에만 재생한다.
     if (IsDesignTime() ||
         !bTrackingAnimationReady ||
         !AN_Guide_Button_Rotation)
@@ -190,16 +210,171 @@ void UCodexDetailWidget::RefreshTrackingAnimation()
         return;
     }
 
-    // 이미 재생 중이라면 처음부터 다시 시작하지 않는다.
+    // 이미 재생 중이면 처음부터 다시 시작하지 않는다.
     if (!IsAnimationPlaying(AN_Guide_Button_Rotation))
     {
         PlayAnimation(
             AN_Guide_Button_Rotation,
-            0.0f,                           // 0초부터 시작
+            0.0f,                           // 시작 시간
             0,                              // 무한 반복
             EUMGSequencePlayMode::Forward,
-            1.0f,                           // 기본 속도
+            1.0f,                           // 재생 속도
             true                            // 종료 시 원래 상태 복원
+        );
+    }
+}
+
+// 선택한 항목의 상세 정보와 추적 버튼 표시 조건을 갱신한다.
+void UCodexDetailWidget::SetEntryContent(
+    const FA7GuideEntry& EntryData,
+    bool bCollected
+)
+{
+    bSelectedEntryIsObject =
+        EntryData.Category == EA7GuideCategory::Interactive;
+
+    bSelectedEntryCollected = bCollected;
+
+    if (T_DisplayName)
+    {
+        T_DisplayName->SetText(
+            bCollected
+            ? EntryData.DisplayName
+            : FText::FromString(TEXT("???"))
+        );
+    }
+
+    if (T_Description)
+    {
+        T_Description->SetText(
+            bCollected
+            ? EntryData.Description
+            : FText::GetEmpty()
+        );
+    }
+
+    if (T_LocationHint)
+    {
+        T_LocationHint->SetText(EntryData.LocationHint);
+    }
+
+    if (IM_Image_Unknown)
+    {
+        IM_Image_Unknown->SetVisibility(
+            bCollected
+            ? ESlateVisibility::Hidden
+            : ESlateVisibility::HitTestInvisible
+        );
+    }
+
+    if (IM_Image_Collect)
+    {
+        if (bCollected && IsValid(EntryData.DetailImage.Get()))
+        {
+            IM_Image_Collect->SetBrushFromTexture(
+                EntryData.DetailImage.Get(),
+                false
+            );
+
+            IM_Image_Collect->SetVisibility(
+                ESlateVisibility::HitTestInvisible
+            );
+        }
+        else
+        {
+            IM_Image_Collect->SetVisibility(
+                ESlateVisibility::Hidden
+            );
+        }
+    }
+
+    SetBonusStatType(EntryData.BonusStatType);
+
+    // 발견 완료 또는 추적 불가 종류로 바뀌면 회전 표시를 해제한다.
+    if (!bSelectedEntryIsObject || bSelectedEntryCollected)
+    {
+        bSelectedEntryTracking = false;
+    }
+
+    RefreshGuideButton();
+    RefreshTrackingAnimation();
+}
+
+// 유효한 미발견 오브젝트일 때만 부모에게 클릭을 전달한다.
+void UCodexDetailWidget::HandleGuideButtonClicked()
+{
+    if (!bSelectedEntryIsObject || bSelectedEntryCollected)
+    {
+        return;
+    }
+
+    OnGuideRequested.Broadcast();
+}
+
+// 추적 버튼의 표시와 이미지를 갱신한다.
+void UCodexDetailWidget::RefreshGuideButton()
+{
+    // 개수 영역과 추적 버튼이 서로 겹치지 않도록 전환한다.
+    // 개수 텍스트의 실제 값 연결은 별도 작업에서 진행한다.
+    if (CV_CollectibleMonsterNum)
+    {
+        CV_CollectibleMonsterNum->SetVisibility(
+            bSelectedEntryIsObject
+            ? ESlateVisibility::Collapsed
+            : ESlateVisibility::HitTestInvisible
+        );
+    }
+
+    if (BTN_Guide)
+    {
+        BTN_Guide->SetVisibility(
+            bSelectedEntryIsObject
+            ? ESlateVisibility::Visible
+            : ESlateVisibility::Collapsed
+        );
+
+        // 이미 발견한 오브젝트는 다시 추적할 수 없다.
+        BTN_Guide->SetIsEnabled(
+            bSelectedEntryIsObject && !bSelectedEntryCollected
+        );
+    }
+
+    if (!IM_Guide_Button)
+    {
+        return;
+    }
+
+    UTexture2D* ButtonTexture = nullptr;
+
+    if (bSelectedEntryCollected)
+    {
+        ButtonTexture = GuideCompleteTexture.Get();
+    }
+    else if (bSelectedEntryTracking)
+    {
+        ButtonTexture = GuideTrackingTexture.Get();
+    }
+    else
+    {
+        ButtonTexture = GuideReadyTexture.Get();
+    }
+
+    if (bSelectedEntryIsObject && IsValid(ButtonTexture))
+    {
+        IM_Guide_Button->SetBrushFromTexture(
+            ButtonTexture,
+            false
+        );
+
+        IM_Guide_Button->SetVisibility(
+            ESlateVisibility::HitTestInvisible
+        );
+    }
+    else
+    {
+        // 설정 누락 시 이전 상태의 이미지가 남지 않도록 한다.
+        IM_Guide_Button->SetVisibility(
+            ESlateVisibility::Hidden
         );
     }
 }

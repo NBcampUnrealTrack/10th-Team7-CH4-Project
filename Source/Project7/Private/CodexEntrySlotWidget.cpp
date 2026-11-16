@@ -133,9 +133,10 @@ void UCodexEntrySlotWidget::RefreshVisuals()
     }
     else if (bIsObject)
     {
-        if (bSelected && bShowTracking)
+        if (bShowTracking)
         {
-            // 선택되어 있고 추적 중인 미발견 오브젝트.
+            // 선택 여부와 관계없이 추적 중이면 파란색을 유지한다.
+            // 선택 핀은 기존 코드에서 별도로 처리한다.
             DisplayTexture =
                 UnknownObjectTrackingSelectedTexture.Get();
         }

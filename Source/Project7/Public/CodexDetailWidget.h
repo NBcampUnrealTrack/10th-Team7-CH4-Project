@@ -2,22 +2,21 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "CodexTypes.h"
+#include "A7FieldGuideComponent.h"
 #include "CodexDetailWidget.generated.h"
+
 
 class UFont;
 class UTextBlock;
 class UImage;
 class UWidgetAnimation;
+class UButton;
+class UTexture2D;
+class UCanvasPanel;
 
-// 상세 화면에 표시할 보너스 종류.
-UENUM(BlueprintType)
-enum class ECodexBonusStatType : uint8
-{
-    None    UMETA(DisplayName = "없음"),
-    Health  UMETA(DisplayName = "체력"),
-    Attack  UMETA(DisplayName = "공격력"),
-    Defense UMETA(DisplayName = "방어력")
-};
+// 상세 화면의 추적 버튼 클릭을 부모 도감에 전달한다.
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FCodexGuideRequested);
 
 UCLASS()
 class PROJECT7_API UCodexDetailWidget : public UUserWidget
@@ -25,6 +24,14 @@ class PROJECT7_API UCodexDetailWidget : public UUserWidget
     GENERATED_BODY()
 
 public:
+    
+    // 선택한 항목의 데이터와 발견 여부를 받아 상세 화면을 갱신한다.
+    UFUNCTION(BlueprintCallable, Category = "Codex|Entry")
+    void SetEntryContent(
+        const FA7GuideEntry& EntryData,
+        bool bCollected
+    );
+
     // 항목 선택 시 해당 항목의 보너스 종류를 전달한다.
     UFUNCTION(BlueprintCallable, Category = "Codex|Bonus")
     void SetBonusStatType(ECodexBonusStatType NewType);
@@ -34,7 +41,32 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Codex|Tracking")
     void SetSelectedEntryTracking(bool bNewTracking);
 
+    // 실제 추적 시작·종료는 부모 도감에서 처리한다.
+    UPROPERTY(BlueprintAssignable, Category = "Codex|Events")
+    FCodexGuideRequested OnGuideRequested;
+
 protected:
+
+    // 상세 화면에 표시할 이름.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UTextBlock> T_DisplayName;
+
+    // 발견 후 공개하는 설명.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UTextBlock> T_Description;
+
+    // 발견 전에도 공개하는 위치 힌트.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UTextBlock> T_LocationHint;
+
+    // 미발견 상태에서 사용하는 물음표 이미지.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UImage> IM_Image_Unknown;
+
+    // 발견 후 사용하는 항목별 상세 이미지.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UImage> IM_Image_Collect;
+
     // 디자이너 미리보기와 게임 화면 모두에 설정을 반영한다.
     virtual void NativePreConstruct() override;
 
@@ -68,6 +100,31 @@ protected:
     UPROPERTY(Transient, meta = (BindWidgetAnim))
     TObjectPtr<UWidgetAnimation> AN_Guide_Button_Rotation;
 
+    // 실제 클릭을 받는 버튼.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UButton> BTN_Guide;
+
+    // 준비·추적 중·완료 이미지를 표시한다.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UImage> IM_Guide_Button;
+
+    // 수집품·몬스터 개수 표시 영역.
+    // 오브젝트 선택 시 추적 버튼을 가리지 않도록 숨긴다.
+    UPROPERTY(meta = (BindWidgetOptional))
+    TObjectPtr<UCanvasPanel> CV_CollectibleMonsterNum;
+
+    // 빨간색 추적 준비 이미지.
+    UPROPERTY(EditDefaultsOnly, Category = "Codex|Tracking Images")
+    TObjectPtr<UTexture2D> GuideReadyTexture;
+
+    // 파란색 추적 중 이미지.
+    UPROPERTY(EditDefaultsOnly, Category = "Codex|Tracking Images")
+    TObjectPtr<UTexture2D> GuideTrackingTexture;
+
+    // 회색 수집 완료 이미지.
+    UPROPERTY(EditDefaultsOnly, Category = "Codex|Tracking Images")
+    TObjectPtr<UTexture2D> GuideCompleteTexture;
+
 private:
     // 현재 보너스 종류에 맞게 글자, 색상, 폰트를 갱신한다.
     void RefreshBonusStat();
@@ -80,4 +137,14 @@ private:
 
     // 추적 상태에 맞춰 회전 이미지와 애니메이션을 갱신한다.
     void RefreshTrackingAnimation();
+
+    UFUNCTION()
+    void HandleGuideButtonClicked();
+
+    // 선택한 항목이 추적 가능한 종류인지와 발견 여부를 저장한다.
+    bool bSelectedEntryIsObject = false;
+    bool bSelectedEntryCollected = false;
+
+    // 버튼의 이미지·표시 여부·클릭 가능 여부를 갱신한다.
+    void RefreshGuideButton();
 };
