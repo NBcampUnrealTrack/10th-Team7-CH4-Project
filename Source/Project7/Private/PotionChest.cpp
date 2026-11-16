@@ -1,5 +1,6 @@
 ﻿#include "PotionChest.h"
 
+#include "A7GameInstance.h"
 #include "Animation/AnimSequence.h"
 #include "Components/BoxComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -35,6 +36,84 @@ APotionChest::APotionChest()
     TreasureMesh->SetGenerateOverlapEvents(false);
 }
 
+UA7GameInstance* APotionChest::GetA7GameInstance() const
+{
+    return Cast<UA7GameInstance>(GetGameInstance());
+}
+
+void APotionChest::BeginPlay()
+{
+    Super::BeginPlay();
+
+    RestoreOpenedState();
+}
+
+void APotionChest::RestoreOpenedState()
+{
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!IsValid(Instance) || ChestID.IsNone())
+    {
+        return;
+    }
+
+    if (!Instance->IsPotionChestOpened(ChestID))
+    {
+        return;
+    }
+
+    bChestOpened = true;
+
+    // 저장된 상자는 열린 모습으로 표시
+    if (IsValid(TreasureMesh) && IsValid(OpenAnimation))
+    {
+        TreasureMesh->PlayAnimation(OpenAnimation.Get(), false);
+    }
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[PotionChest] Restored Opened Chest: %s"),
+        *ChestID.ToString());
+}
+
+void APotionChest::RefreshChestFromSave()
+{
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!IsValid(Instance) || ChestID.IsNone())
+    {
+        return;
+    }
+
+    const bool bShouldBeOpened =
+        Instance->IsPotionChestOpened(ChestID);
+
+    bChestOpened = bShouldBeOpened;
+
+    if (IsValid(TreasureMesh) && IsValid(OpenAnimation))
+    {
+        // 애니메이션을 설정한 후 재생을 멈춘다.
+        TreasureMesh->PlayAnimation(OpenAnimation.Get(), false);
+        TreasureMesh->Stop();
+
+        if (bShouldBeOpened)
+        {
+            // 저장 당시 열려 있던 상자: 마지막 프레임
+            TreasureMesh->SetPosition(
+                OpenAnimation->GetPlayLength(), false);
+        }
+        else
+        {
+            // 저장 당시 닫혀 있던 상자: 첫 프레임
+            TreasureMesh->SetPosition(0.0f, false);
+        }
+    }
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[PotionChest] Refreshed: %s / Opened=%s"),
+        *ChestID.ToString(),
+        bChestOpened ? TEXT("True") : TEXT("False"));
+}
+
 bool APotionChest::CanInteract_Implementation(
     AActor* Interactor) const
 {
@@ -42,10 +121,25 @@ bool APotionChest::CanInteract_Implementation(
     if (bChestOpened
         || !IsValid(Interactor)
         || !IsValid(OpenAnimation)
-        || !IsValid(ChestCollision))
+        || !IsValid(ChestCollision)
+        || ChestID.IsNone())
     {
         return false;
     }
+
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!IsValid(Instance))
+    {
+        return false;
+    }
+
+    // 저장 기록에 이미 존재하면 재획득 방지
+    if (Instance->IsPotionChestOpened(ChestID))
+    {
+        return false;
+    }
+
 
     // 플레이어와 가장 가까운 상자 충돌 표면까지의 거리를 구한다.
     FVector ClosestPoint = FVector::ZeroVector;
@@ -62,8 +156,10 @@ bool APotionChest::CanInteract_Implementation(
         return false;
     }
 
-    return IsValid(
-        Interactor->FindComponentByClass<UPotionComponent>());
+    UPotionComponent* Potion =
+        Interactor->FindComponentByClass<UPotionComponent>();
+
+    return IsValid(Potion) && Potion->GetCapacity() < 6;
 }
 
 void APotionChest::Interact_Implementation(AActor* Interactor)
@@ -74,34 +170,77 @@ void APotionChest::Interact_Implementation(AActor* Interactor)
         return;
     }
 
+    UA7GameInstance* Instance = GetA7GameInstance();
+
     UPotionComponent* Potion =
         Interactor->FindComponentByClass<UPotionComponent>();
 
-    if (!IsValid(Potion))
+    if (!IsValid(Instance) || !IsValid(Potion))
     {
+        return;
+    }
+
+    // 허용된 6개 상자 ID인지 확인
+    static const TArray<FName> AllowedIDs =
+    {
+        FName(TEXT("PotionChest_01")),
+        FName(TEXT("PotionChest_02")),
+        FName(TEXT("PotionChest_03")),
+        FName(TEXT("PotionChest_04")),
+        FName(TEXT("PotionChest_05")),
+        FName(TEXT("PotionChest_06"))
+    };
+
+    if (!AllowedIDs.Contains(ChestID))
+    {
+        UE_LOG(LogTemp, Error,
+            TEXT("[PotionChest] Invalid Chest ID: %s"),
+            *ChestID.ToString());
         return;
     }
 
     const int32 PreviousCapacity = Potion->GetCapacity();
 
-    // 이벤트가 처리되는 동안 재진입하지 않도록 먼저 잠근다.
-    bChestOpened = true;
-
-    // 팀원 코드가 최대 한도와 HUD 상태 갱신을 처리한다.
+    // 기존 포션 지급 함수 유지
     Potion->IncreaseCapacity(1, true);
 
-    // 이미 최대 한도라 보상을 받지 못했다면 상자를 유지한다.
+    // 포션 지급에 실패하면 상자 등록하지 않음
     if (Potion->GetCapacity() <= PreviousCapacity)
     {
-        bChestOpened = false;
+        UE_LOG(LogTemp, Warning,
+            TEXT("[PotionChest] Capacity Increase Failed: %s"),
+            *ChestID.ToString());
         return;
     }
 
-    // 반복 없이 재생한다. 끝난 뒤 열린 마지막 자세를 유지한다.
+    // 최초 획득 상자 ID 등록
+    if (!Instance->TryRegisterPotionChest(ChestID))
+    {
+        UE_LOG(LogTemp, Error,
+            TEXT("[PotionChest] Registration Failed After Reward: %s"),
+            *ChestID.ToString());
+        return;
+    }
+
+    // 이벤트가 처리되는 동안 재진입하지 않도록 먼저 잠근다.
+    bChestOpened = true;
+
+    // 현재 포션 수량을 GameInstance에도 반영
+    Instance->CapturePotionData(Potion);
+
+    // 기존 상자 열기 애니메이션
     TreasureMesh->PlayAnimation(OpenAnimation.Get(), false);
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[PotionChest] Opened And Registered: %s"),
+        *ChestID.ToString());
 }
 
 FText APotionChest::GetInteractPrompt_Implementation() const
 {
-    return NSLOCTEXT("PotionChest", "OpenPrompt", "상자 열기");
+    return NSLOCTEXT(
+        "PotionChest",
+        "OpenPrompt",
+        "상자 열기"
+    );
 }

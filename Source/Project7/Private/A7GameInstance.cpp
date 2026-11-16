@@ -12,6 +12,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "PotionComponent.h"
+#include "PotionChest.h"
+#include "PlayerHealthComponent.h"
 
 
 void UA7GameInstance::StartNewGame()
@@ -38,6 +40,12 @@ void UA7GameInstance::StartNewGame()
     SavedPotionCapacity = 0;
     SavedPotionRemaining = 0;
     OpenedPotionChestIDs.Empty();
+
+    // 새 게임에서는 이전 체력 저장 정보를 사용하지 않음
+    bHasSavedHealth = false;
+    SavedCurrentHP = 0.0f;
+    SavedMaxHP = 0.0f;
+    bPendingHealthRestore = false;
 
     bPotionStateRestoredToPlayer = false;
     PotionRestoredPawn.Reset();
@@ -203,31 +211,40 @@ void UA7GameInstance::SetStageBProgress(float NewProgress)
 
 bool UA7GameInstance::SaveGameData()
 {
-    // 저장 직전 포션 상태 확인
-    // 복원이 확인된 캐릭터만 포션 상태를 수집한다.
-    // 복원이 확인되지 않았다면 GameInstance에 보관된
-    // 포션 기록을 유지하고 다른 게임 데이터는 정상 저장한다.
+    // 저장 직전 현재 플레이어의 포션 수량을 확인한다.
+    // 복원 대기 중인 캐릭터의 초기값으로 저장 데이터를 덮어쓰지 않는다.
 
-    if (IsPotionStateRestoredForCurrentPlayer())
+    if (UWorld* World = GetWorld())
     {
-        if (UWorld* World = GetWorld())
+        if (APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0))
         {
-            if (APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0))
+            if (UPotionComponent* Potion =
+                PlayerPawn->FindComponentByClass<UPotionComponent>())
             {
-                if (UPotionComponent* Potion = PlayerPawn->FindComponentByClass<UPotionComponent>())
+                if (!bPendingPotionRestore &&
+                    !bPendingContinueRestore &&
+                    !bPendingSanctuaryAutoSave)
                 {
                     CapturePotionData(Potion);
+
+                    UE_LOG(
+                        LogTemp,
+                        Warning,
+                        TEXT("[A7 Potion] Save Captured Current Potion: %d / %d"),
+                        Potion->GetRemaining(),
+                        Potion->GetCapacity()
+                    );
+                }
+                else
+                {
+                    UE_LOG(
+                        LogTemp,
+                        Warning,
+                        TEXT("[A7 Potion] Save Capture Skipped: Restore Or Respawn Pending")
+                    );
                 }
             }
         }
-    }
-    else
-    {
-        UE_LOG(
-            LogTemp,
-            Warning,
-            TEXT("[A7] Potion Capture Skipped: State Not Restored")
-        );
     }
 
     // 저장 전 포션 상자 ID 검사
@@ -306,6 +323,24 @@ bool UA7GameInstance::SaveGameData()
 
         if (IsValid(PlayerPawn))
         {
+            // 플레이어의 현재 체력 저장
+            if (UPlayerHealthComponent* Health =
+                PlayerPawn->FindComponentByClass<UPlayerHealthComponent>())
+            {
+                SaveObject->SavedCurrentHP = Health->GetCurrentHP();
+                SaveObject->SavedMaxHP = Health->GetMaxHP();
+                SaveObject->bHasSavedHealth = true;
+
+                UE_LOG(LogTemp, Warning,
+                    TEXT("[A7 Health] Saved: %.1f / %.1f"),
+                    SaveObject->SavedCurrentHP,
+                    SaveObject->SavedMaxHP);
+            }
+            else
+            {
+                UE_LOG(LogTemp, Warning, TEXT("[A7 Health] Health Component Not Found"));
+            }
+
             SaveObject->SavedLevelName =
                 UGameplayStatics::GetCurrentLevelName(World, true);
 
@@ -355,6 +390,11 @@ bool UA7GameInstance::SaveGameData()
 
             return false;
         }
+
+   // 성공적으로 저장할 데이터의 체력 상태를 GameInstance에도 보관
+   bHasSavedHealth = SaveObject->bHasSavedHealth;
+   SavedCurrentHP = SaveObject->SavedCurrentHP;
+   SavedMaxHP = SaveObject->SavedMaxHP;
 
     // 저장 파일에 기록
     const bool bSuccess =
@@ -526,6 +566,28 @@ bool UA7GameInstance::LoadGameData()
     // 개봉한 포션 상자 기록 복원
     OpenedPotionChestIDs =
         SaveObject->OpenedPotionChestIDs;
+
+    // 저장된 체력 데이터 불러오기
+    bHasSavedHealth = SaveObject->bHasSavedHealth;
+    SavedCurrentHP = SaveObject->SavedCurrentHP;
+    SavedMaxHP = SaveObject->SavedMaxHP;
+
+    // 체력 정보가 있는 저장 파일에서만 복원 예약
+    bPendingHealthRestore = bHasSavedHealth;
+
+    // 현재 레벨에 존재하는 모든 포션 상자 상태 갱신
+    if (UWorld* CurrentWorld = GetWorld())
+    {
+        for (TActorIterator<APotionChest> It(CurrentWorld); It; ++It)
+        {
+            APotionChest* Chest = *It;
+
+            if (IsValid(Chest))
+            {
+                Chest->RefreshChestFromSave();
+            }
+        }
+    }
 
     // 불러온 포션 상자 ID 검사
     // 검사 실패 시에도 저장 데이터는 변경하지 않음
@@ -943,6 +1005,22 @@ bool UA7GameInstance::ContinueSavedGame()
             Warning,
             TEXT("[A7 Potion] Same Level Continue: Potion Restore Completed")
         );
+
+        // 체력 복원이 완료된 뒤 위치를 복원한다.
+        if (!RestoreSavedPlayerHealth())
+        {
+            UE_LOG(LogTemp, Warning, TEXT("[A7 Health] Same Level Restore Waiting"));
+
+            AA7GameMode* A7Mode = Cast<AA7GameMode>(
+                UGameplayStatics::GetGameMode(World));
+
+            if (IsValid(A7Mode))
+            {
+                A7Mode->StartPendingContinueRestore();
+            }
+
+            return false;
+        }
 
         // 2. 포션 복원이 성공한 경우에만
         // 저장된 위치와 방향을 복원한다.
@@ -1691,4 +1769,82 @@ bool UA7GameInstance::ValidateSavedPotionChestIDs() const
     }
 
     return bAllValid;
+}
+
+bool UA7GameInstance::RestoreSavedPlayerHealth()
+{
+    // 체력 복원이 필요하지 않은 경우
+    if (!bPendingHealthRestore)
+    {
+        return true;
+    }
+
+    UWorld* World = GetWorld();
+    if (!World)
+    {
+        return false;
+    }
+
+    APawn* PlayerPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(PlayerPawn))
+    {
+        return false;
+    }
+
+    UPlayerHealthComponent* Health =
+        PlayerPawn->FindComponentByClass<UPlayerHealthComponent>();
+
+    if (!IsValid(Health))
+    {
+        return false;
+    }
+
+    // 저장 데이터가 정상인지 확인
+    if (!FMath::IsFinite(SavedCurrentHP) ||
+        !FMath::IsFinite(SavedMaxHP) ||
+        SavedMaxHP <= 0.0f ||
+        SavedCurrentHP <= 0.0f)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[A7 Health] Invalid Saved Health"));
+
+        return false;
+    }
+
+    // 현재 적용된 최대 체력을 기준으로 복원
+    // 최대 체력 보너스가 달라질 수 있으므로 저장 당시 수치를
+    // 현재 최대 체력 범위 안으로 제한한다.
+    const float TargetHP =
+        FMath::Clamp(SavedCurrentHP, 1.0f, Health->GetMaxHP());
+
+    const float CurrentMaxHP = Health->GetMaxHP();
+
+    if (CurrentMaxHP <= 0.0f)
+    {
+        return false;
+    }
+
+    // 기존 지속 회복 취소
+    Health->CancelHealOverTime();
+
+    // 실제 체력 변경 + OnHealthChanged 이벤트 발생
+    Health->Revive(TargetHP / CurrentMaxHP);
+
+    // 실제 적용 여부 확인
+    if (!FMath::IsNearlyEqual(Health->GetCurrentHP(), TargetHP))
+    {
+        UE_LOG(LogTemp, Error, TEXT("[A7 Health] Restore Mismatch"));
+
+        return false;
+    }
+
+    bPendingHealthRestore = false;
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7 Health] Restored: %.1f / %.1f"),
+        Health->GetCurrentHP(),
+        Health->GetMaxHP());
+
+    return true;
 }

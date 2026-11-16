@@ -78,6 +78,24 @@ public:
     UFUNCTION(BlueprintCallable, Category = "A7|Save|Player")
     bool RestoreSavedPlayerTransform();
 
+    // 저장된 현재 체력을 플레이어에게 적용
+    UFUNCTION(BlueprintCallable, Category = "A7|Save|Health")
+    bool RestoreSavedPlayerHealth();
+
+    // 현재 플레이어에게 저장된 체력을 적용해야 하는지
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Health")
+    bool bPendingHealthRestore = false;
+
+    // 저장된 체력 정보
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Health")
+    bool bHasSavedHealth = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Health")
+    float SavedCurrentHP = 0.0f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Health")
+    float SavedMaxHP = 0.0f;
+
     // 저장된 게임 이어하기
     // 저장 데이터를 읽고 저장된 레벨로 이동하는 기능
     UFUNCTION(BlueprintCallable, Category = "A7|Save")
