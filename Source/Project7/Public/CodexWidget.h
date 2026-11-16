@@ -8,6 +8,7 @@ class UA7FieldGuideComponent;
 class UCodexEntrySlotWidget;
 class UCodexDetailWidget;
 class UUniformGridPanel;
+class UButton;
 
 // ESC 입력 시 화면을 관리하는 쪽에 닫기를 요청한다.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FCodexCloseRequested);
@@ -35,6 +36,11 @@ public:
     // 현재 도감 데이터로 목록을 다시 생성한다.
     UFUNCTION(BlueprintCallable, Category = "Codex")
     void RebuildEntryList();
+
+    // 자동으로 열 때 선택할 항목을 지정한다.
+    // 이미 열린 상태라면 해당 항목으로 선택만 변경한다.
+    UFUNCTION(BlueprintCallable, Category = "Codex")
+    void SelectEntryForOpen(FName EntryID);
 
 protected:
     virtual void NativeOnInitialized() override;
@@ -78,6 +84,10 @@ protected:
     UPROPERTY(Transient)
     TObjectPtr<UA7FieldGuideComponent> FieldGuideComponent;
 
+    // 도감 오른쪽 위 닫기 버튼.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UButton> BTN_ESC;
+
 private:
     // 생성한 슬롯을 항목 ID로 관리한다.
     UPROPERTY(Transient)
@@ -106,4 +116,12 @@ private:
 
     // 미발견 오브젝트의 목록 거리를 갱신한다.
     void RefreshEntryDistances();
+
+    // C 키와 닫기 버튼이 공통으로 사용하는 닫기 요청.
+    UFUNCTION()
+    void RequestClose();
+
+    // 자동 열기에서 지정한 항목.
+    // 다음 화면 구성 때 한 번 사용하고 초기화한다.
+    FName PendingOpenEntryID = NAME_None;
 };

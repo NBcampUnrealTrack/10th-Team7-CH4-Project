@@ -16,19 +16,30 @@
 #include "A7GuideInteractable.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Components/Button.h"
 
 void UCodexWidget::NativeOnInitialized()
 {
     Super::NativeOnInitialized();
 
+    // 도감에서 키보드 입력을 받을 수 있도록 한다.
     SetIsFocusable(true);
 
     if (UI_CodexDetail)
     {
-        // 상세 화면의 버튼 클릭을 부모 도감과 연결한다.
+        // 상세 화면의 추적 버튼 연결.
         UI_CodexDetail->OnGuideRequested.AddUniqueDynamic(
             this,
             &UCodexWidget::HandleGuideRequested
+        );
+    }
+
+    if (BTN_ESC)
+    {
+        // 오른쪽 위 닫기 버튼 연결.
+        BTN_ESC->OnClicked.AddUniqueDynamic(
+            this,
+            &UCodexWidget::RequestClose
         );
     }
 }
@@ -41,7 +52,37 @@ void UCodexWidget::NativeConstruct()
     bCloseRequested = false;
     RefreshElapsed = 0.0f;
 
+    // 이전에 선택했던 항목을 그대로 이어받지 않는다.
+    SelectedEntryID = NAME_None;
+
+    if (!PendingOpenEntryID.IsNone())
+    {
+        // 최초 수집으로 자동 열리는 경우 수집한 항목을 우선한다.
+        SelectedEntryID = PendingOpenEntryID;
+    }
+    else if (APawn* Pawn = GetOwningPlayerPawn())
+    {
+        UA7ExplorationComponent* Exploration =
+            Pawn->FindComponentByClass<UA7ExplorationComponent>();
+
+        if (IsValid(Exploration))
+        {
+            // 이미 완료된 추적 상태가 남아 있으면 정리한다.
+            Exploration->CheckExplorationCompletion();
+
+            if (Exploration->IsExploring())
+            {
+                // 일반 열기에서는 현재 추적 중인 항목을 선택한다.
+                SelectedEntryID = Exploration->GetCurrentTargetID();
+            }
+        }
+    }
+
+    PendingOpenEntryID = NAME_None;
+
     BindGuideEvents();
+
+    // 선택 ID가 없거나 목록에 없으면 기존 코드가 첫 항목을 선택한다.
     RebuildEntryList();
 }
 
@@ -297,10 +338,6 @@ void UCodexWidget::RefreshEntry()
     // 목록 아이콘 상태를 갱신한 뒤 거리도 반영한다.
     RefreshEntryDistances();
 
-    if (!UI_CodexDetail)
-    {
-        return;
-    }
 
     if (!UI_CodexDetail)
     {
@@ -361,19 +398,19 @@ void UCodexWidget::HandleGuideEntryRegistered(FName EntryID)
     RefreshEntry();
 }
 
+// 도감이 열린 상태에서 C를 다시 누르면 닫는다.
+// 자식 버튼에 포커스가 있어도 먼저 입력을 확인한다.
 FReply UCodexWidget::NativeOnPreviewKeyDown(
     const FGeometry& InGeometry,
     const FKeyEvent& InKeyEvent
 )
 {
-    if (InKeyEvent.GetKey() == EKeys::Escape)
+    if (InKeyEvent.GetKey() == EKeys::C)
     {
-        if (!bCloseRequested)
+        // 열기 키를 누른 채 유지할 때 발생하는 반복 입력은 무시한다.
+        if (!InKeyEvent.IsRepeat())
         {
-            bCloseRequested = true;
-
-            // 기존 BP가 화면 제거와 게임 입력 복귀를 처리한다.
-            OnCloseRequested.Broadcast();
+            RequestClose();
         }
 
         return FReply::Handled();
@@ -402,7 +439,7 @@ void UCodexWidget::HandleGuideRequested()
         return;
     }
 
-    // 도감에서는 미발견 오브젝트만 추적한다.
+    // 미발견 오브젝트만 추적할 수 있다.
     if (EntryData.Category != EA7GuideCategory::Interactive ||
         FieldGuideComponent->IsEntryRegistered(SelectedEntryID))
     {
@@ -421,7 +458,6 @@ void UCodexWidget::HandleGuideRequested()
     UA7ExplorationComponent* Exploration =
         Pawn->FindComponentByClass<UA7ExplorationComponent>();
 
-    // 아직 없다면 플레이어에게 한 번만 생성한다.
     if (!IsValid(Exploration))
     {
         Exploration = NewObject<UA7ExplorationComponent>(Pawn);
@@ -444,31 +480,37 @@ void UCodexWidget::HandleGuideRequested()
 
     if (bAlreadyTrackingSelected)
     {
-        // 같은 대상의 버튼을 다시 누르면 추적 중지.
+        // 추적 중지는 화면을 닫지 않고 버튼 상태만 갱신한다.
         Exploration->StopExploration();
+        RefreshEntry();
+        return;
+    }
+
+    const bool bStarted =
+        Exploration->StartExplorationByID(SelectedEntryID);
+
+    // 실제 탐사 상태까지 확인한 경우에만 화면을 닫는다.
+    const bool bTrackingStarted =
+        bStarted &&
+        Exploration->IsExploring() &&
+        Exploration->GetCurrentTargetID() == SelectedEntryID;
+
+    RefreshEntry();
+
+    if (bTrackingStarted)
+    {
+        // 기존 BP가 화면 제거, 게임 입력 복귀, 커서 숨김을 처리한다.
+        RequestClose();
     }
     else
     {
-        // 현재 월드에서 같은 Entry ID의 조사 가능한 대상을 찾는다.
-        // 다른 대상을 추적 중이면 성공 시 새 대상으로 전환된다.
-        const bool bStarted =
-            Exploration->StartExplorationByID(SelectedEntryID);
-
-        if (!bStarted)
-        {
-            // 실패했을 때 임의로 추적 중 상태를 표시하지 않는다.
-            // 기존 대상의 추적도 여기서 강제로 중지하지 않는다.
-            UE_LOG(
-                LogTemp,
-                Warning,
-                TEXT("[Codex] Unable to track entry: %s"),
-                *SelectedEntryID.ToString()
-            );
-        }
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Codex] Unable to track entry: %s"),
+            *SelectedEntryID.ToString()
+        );
     }
-
-    // 버튼 이미지와 목록 회전 표시를 즉시 반영한다.
-    RefreshEntry();
 }
 
 // 현재 레벨의 조사 가능한 오브젝트까지 거리를 계산한다.
@@ -630,5 +672,38 @@ void UCodexWidget::RefreshEntryDistances()
             bSameStage,
             DistanceMeters
         );
+    }
+}
+
+// 키보드와 버튼의 닫기 요청을 한곳에서 처리한다.
+void UCodexWidget::RequestClose()
+{
+    // 닫기 요청이 중복 실행되지 않도록 한다.
+    if (!bScreenConstructed || bCloseRequested)
+    {
+        return;
+    }
+
+    bCloseRequested = true;
+
+    // 기존 BP에서 화면 제거와 게임 입력 복귀를 처리한다.
+    OnCloseRequested.Broadcast();
+}
+
+// 자동 열기에서 선택할 항목을 전달받는다.
+void UCodexWidget::SelectEntryForOpen(FName EntryID)
+{
+    if (!bScreenConstructed)
+    {
+        // Add to Viewport 전에 호출하면 화면 구성 시 사용한다.
+        PendingOpenEntryID = EntryID;
+        return;
+    }
+
+    // 이미 도감이 열려 있다면 해당 항목으로 선택만 변경한다.
+    if (!EntryID.IsNone() && EntrySlots.Contains(EntryID))
+    {
+        SelectedEntryID = EntryID;
+        RefreshEntry();
     }
 }
