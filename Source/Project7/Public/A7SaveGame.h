@@ -91,4 +91,16 @@ public:
     // 이미 개봉한 포션 상자의 고유 ID 목록
     UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Potion")
     TArray<FName> OpenedPotionChestIDs;
+
+    // 저장 당시 플레이어 체력 정보가 있는지
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Health")
+    bool bHasSavedHealth = false;
+
+    // 저장 당시 플레이어의 현재 체력
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Health")
+    float SavedCurrentHP = 0.0f;
+
+    // 저장 당시 플레이어의 최대 체력 (검증용)
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Health")
+    float SavedMaxHP = 0.0f;
 };

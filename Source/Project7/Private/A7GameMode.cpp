@@ -962,6 +962,12 @@ void AA7GameMode::TryRestoreContinuePlayer()
         return;
     }
 
+    // 체력 복원이 완료될 때까지 이어하기 완료 처리하지 않음
+    if (!Instance->RestoreSavedPlayerHealth())
+    {
+        return;
+    }
+
     // 포션 복원이 완료되었으므로 위치 복원 시도
     if (Instance->RestoreSavedPlayerTransform())
     {
