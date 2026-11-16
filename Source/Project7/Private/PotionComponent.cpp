@@ -113,6 +113,36 @@ void UPotionComponent::RefillPotions()
 	BroadcastState();
 }
 
+void UPotionComponent::RestorePotionState(
+	int32 NewCapacity,
+	int32 NewRemaining)
+{
+	// 최대 보유량을 0~6 범위로 제한
+	Capacity = FMath::Clamp(
+		NewCapacity,
+		0,
+		FMath::Min(MaxCapacityLimit, 6)
+	);
+
+	// 남은 수량은 최대 보유량을 초과하지 않도록 제한
+	Remaining = FMath::Clamp(
+		NewRemaining,
+		0,
+		Capacity
+	);
+
+	// 복원된 포션 상태를 HUD에 전달
+	BroadcastState();
+
+	UE_LOG(
+		LogTemp,
+		Log,
+		TEXT("[Potion] State Restored: %d / %d"),
+		Remaining,
+		Capacity
+	);
+}
+
 void UPotionComponent::BroadcastState()
 {
 	OnPotionStateChanged.Broadcast(Remaining, Capacity);

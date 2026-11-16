@@ -79,4 +79,16 @@ public:
     // 저장 당시 카메라가 바라보던 방향
     UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Player")
     FRotator SavedControlRotation = FRotator::ZeroRotator;
+
+   // 상자를 통해 획득한 최대 포션 보유량 (0~6)
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Potion")
+    int32 SavedPotionCapacity = 0;
+
+    // 저장 당시 남아 있던 포션 개수
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Potion")
+    int32 SavedPotionRemaining = 0;
+
+    // 이미 개봉한 포션 상자의 고유 ID 목록
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Potion")
+    TArray<FName> OpenedPotionChestIDs;
 };
