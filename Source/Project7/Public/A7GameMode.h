@@ -190,6 +190,9 @@ public:
     UFUNCTION(BlueprintCallable, Category = "A7|Respawn")
     void CancelPlayerRespawn(AController* PlayerController);
 
+    // 이어하기 복원이 남아 있을 때 기존 재시도 타이머 시작
+    void StartPendingContinueRestore();
+
 protected:
 
     virtual void BeginPlay() override;
@@ -223,4 +226,19 @@ protected:
 
     // 최대 복원 시도 횟수
     static constexpr int32 MaxContinueRestoreAttempts = 100;
+
+    // 포션 자동 복원 재시도 함수
+    void TryRestorePlayerPotion();
+
+    // 성소에서 포션을 최대 수량까지 충전
+    bool TryRefillPotionAtSanctuary();
+
+    // 포션 자동 복원 타이머
+    FTimerHandle PotionRestoreTimerHandle;
+
+    // 포션 복원 시도 횟수
+    int32 PotionRestoreAttemptCount = 0;
+
+    // 포션 복원 최대 시도 횟수
+    static constexpr int32 MaxPotionRestoreAttempts = 100;
 };
