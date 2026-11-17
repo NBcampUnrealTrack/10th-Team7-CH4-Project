@@ -8,6 +8,7 @@
 class UBoxComponent;
 class USkeletalMeshComponent;
 class UAnimSequence;
+class UA7GameInstance;
 
 UCLASS()
 class PROJECT7_API APotionChest : public AActor, public IInteractable
@@ -25,7 +26,12 @@ public:
 
     virtual FText GetInteractPrompt_Implementation() const override;
 
+    // 저장된 상자 기록을 기준으로 현재 상자 상태 갱신
+    void RefreshChestFromSave();
+
 protected:
+    virtual void BeginPlay() override;
+
     // 캐릭터의 기존 상호작용 검색에 잡히는 충돌 영역.
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Chest")
     TObjectPtr<UBoxComponent> ChestCollision;
@@ -43,7 +49,17 @@ protected:
         meta = (ClampMin = "0.0", Units = "cm"))
     float InteractionDistance = 100.0f;
 
-    // 현재 플레이 중 중복 보상을 방지한다.
+    // 레벨에 배치된 각 상자마다 고유 ID 지정
+    UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Chest|Save")
+    FName ChestID = NAME_None;
+
+    // 현재 플레이 중 중복 보상을 방지한다.dl
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Chest")
     bool bChestOpened = false;
+
+private:
+    UA7GameInstance* GetA7GameInstance() const;
+
+    // 저장 기록에 있는 상자를 열린 상태로 표시
+    void RestoreOpenedState();
 };

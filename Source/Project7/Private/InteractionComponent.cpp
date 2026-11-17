@@ -5,6 +5,7 @@
 #include "Engine/OverlapResult.h"
 #include "TimerManager.h"
 #include "DrawDebugHelpers.h"
+#include "A7FieldGuideComponent.h"
 
 #define LOCTEXT_NAMESPACE "Interaction"
 
@@ -48,23 +49,60 @@ void UInteractionComponent::SetSearchEnabled(bool bEnabled)
 	}
 }
 
+// 현재 플레이어가 실제로 상호작용할 수 있는 대상인지 확인한다.
 bool UInteractionComponent::IsInteractable(AActor* Target) const
 {
-	if (!IsValid(Target) || Target == GetOwner())
+	AActor* OwnerActor = GetOwner();
+
+	if (!IsValid(OwnerActor) ||
+		!IsValid(Target) ||
+		Target == OwnerActor)
 	{
 		return false;
 	}
 
-	// 1) 우리 인터페이스를 구현한 액터
-	if (Target->GetClass()->ImplementsInterface(UInteractable::StaticClass()))
+	// 도감 조사 오브젝트는 등록 여부를 먼저 확인한다.
+	// 인터페이스도 구현한 오브젝트가 이 검사를 건너뛰지 않게 한다.
+	if (const AA7GuideInteractable* Guide =
+		Cast<AA7GuideInteractable>(Target))
 	{
-		return IInteractable::Execute_CanInteract(Target, GetOwner());
+		if (!Guide->CanInvestigate())
+		{
+			return false;
+		}
+
+		const UA7FieldGuideComponent* FieldGuide =
+			OwnerActor->FindComponentByClass<UA7FieldGuideComponent>();
+
+		// 도감 정보가 없거나 이미 등록한 대상이면 안내하지 않는다.
+		if (!IsValid(FieldGuide) ||
+			!FieldGuide->HasGuideEntry(Guide->EntryID) ||
+			FieldGuide->IsEntryRegistered(Guide->EntryID))
+		{
+			return false;
+		}
+
+		// BP에서 추가 상호작용 조건을 설정했다면 함께 확인한다.
+		if (Target->GetClass()->ImplementsInterface(
+			UInteractable::StaticClass()))
+		{
+			return IInteractable::Execute_CanInteract(
+				Target,
+				OwnerActor
+			);
+		}
+
+		return true;
 	}
 
-	// 2) 팀원이 만든 도감 조사 오브젝트
-	if (const AA7GuideInteractable* Guide = Cast<AA7GuideInteractable>(Target))
+	// 상자 등 다른 상호작용 대상은 기존 조건을 유지한다.
+	if (Target->GetClass()->ImplementsInterface(
+		UInteractable::StaticClass()))
 	{
-		return Guide->CanInvestigate();
+		return IInteractable::Execute_CanInteract(
+			Target,
+			OwnerActor
+		);
 	}
 
 	return false;
