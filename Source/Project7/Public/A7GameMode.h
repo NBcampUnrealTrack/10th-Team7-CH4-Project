@@ -221,6 +221,21 @@ protected:
     // 위치 복원 재시도 타이머
     FTimerHandle ContinueRestoreTimerHandle;
 
+    // 일반 맵 이동 후 도감 데이터 복원
+    void TryRestoreFieldGuide();
+
+    // 도감 복원 재시도 타이머
+    FTimerHandle FieldGuideRestoreTimerHandle;
+
+    // 도감 복원 시도 횟수
+    int32 FieldGuideRestoreAttemptCount = 0;
+
+    // 최대 100회 재시도
+    static constexpr int32 MaxFieldGuideRestoreAttempts = 100;
+
+    // 현재 Pawn에 도감 복원이 완료되었는지 기록
+    TWeakObjectPtr<APawn> FieldGuideRestoredPawn;
+
     // 위치 복원 시도 횟수
     int32 ContinueRestoreAttemptCount = 0;
 

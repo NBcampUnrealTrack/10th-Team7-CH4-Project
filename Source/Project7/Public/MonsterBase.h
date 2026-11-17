@@ -7,6 +7,8 @@
 class AMonsterBase;
 class UBehaviorTree;
 class UHealthComponent;
+class UAnimMontage;
+class ANavLinkProxy;
 
 // 몬스터 공격 타입
 UENUM(BlueprintType)
@@ -87,10 +89,29 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Monster|Combat")
 	float GetAttackRange() const { return AttackRange; }
 
+	/* ---------------- 공격 애니메이션 ---------------- */
+
+	// 공격 몽타주 (BP_Monster Class Defaults에서 지정)
+	UFUNCTION(BlueprintPure, Category = "Monster|Combat")
+	UAnimMontage* GetAttackMontage() const { return AttackMontage; }
+
+	// 공격 모션 재생 중인지 (BT Attack Task가 설정, AnimBP/다른 로직에서 읽기 가능)
+	UFUNCTION(BlueprintPure, Category = "Monster|Combat")
+	bool IsAttacking() const { return bIsAttacking; }
+
+	void SetAttacking(bool bNewAttacking) { bIsAttacking = bNewAttacking; }
+
+	/* ---------------- NavLink 점프 ---------------- */
+
+	// JumpNavLink가 호출: Destination까지 포물선으로 점프하고, 착지하면 경로 이동을 재개
+	void StartLinkJump(ANavLinkProxy* Link, const FVector& Destination, float ArcParam);
+
 	/* ---------------- AI ---------------- */
 
 	// AIController가 읽어서 실행할 Behavior Tree
 	UBehaviorTree* GetBehaviorTree() const { return BehaviorTreeAsset; }
+
+	virtual void Landed(const FHitResult& Hit) override;
 
 protected:
 
@@ -101,6 +122,9 @@ protected:
 
 	// 이동 속도 변경
 	void SetMoveSpeed(float NewSpeed);
+
+	// 점프 종료 처리 (착지 또는 타임아웃)
+	void FinishLinkJump();
 
 protected:
 
@@ -144,10 +168,20 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
 	float AttackRange = 150.f;
 
+	// 공격 애니메이션 몽타주 (AnimBP에 DefaultSlot이 있어야 재생됨)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat")
+	TObjectPtr<UAnimMontage> AttackMontage;
+
 	UPROPERTY(EditAnywhere, Category = "Monster|HP")
 	float DeadLifeSpan = 5.f; // 사망 후 사라지기까지 시간
 
 private:
 
 	FVector HomeLocation = FVector::ZeroVector;
+
+	bool bIsAttacking = false;
+
+	// 점프 중 경로 이동을 재개해야 하는 NavLink
+	TWeakObjectPtr<ANavLinkProxy> PendingJumpLink;
+	FTimerHandle LinkJumpTimeoutHandle;
 };

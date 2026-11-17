@@ -14,6 +14,7 @@
 #include "PotionComponent.h"
 #include "PotionChest.h"
 #include "PlayerHealthComponent.h"
+#include "StatComponent.h"
 
 
 void UA7GameInstance::StartNewGame()
@@ -751,7 +752,14 @@ void UA7GameInstance::CaptureFieldGuideData(UA7FieldGuideComponent* FieldGuideCo
 
     for (const FName& EntryID : CurrentEntries)
     {
-        RememberGuideEntry(EntryID);
+        if (EntryID.IsNone())
+        {
+            continue;
+        }
+
+        // 도감 저장 기록만 누적한다.
+        // 실제 스탯 보너스 지급 기록은 변경하지 않는다.
+        SavedGuideEntries.AddUnique(EntryID);
     }
 
     // 몬스터 처치 기록도 기존 횟수와 비교해 병합
@@ -775,20 +783,45 @@ void UA7GameInstance::CaptureFieldGuideData(UA7FieldGuideComponent* FieldGuideCo
     );
 }
 
-void UA7GameInstance::ApplyFieldGuideData(UA7FieldGuideComponent* FieldGuideComponent)
+void UA7GameInstance::ApplyFieldGuideData(
+    UA7FieldGuideComponent* FieldGuideComponent)
 {
     if (!IsValid(FieldGuideComponent))
     {
-        UE_LOG(LogTemp, Warning, TEXT("[A7] ApplyFieldGuideData: Invalid Component"));
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7] ApplyFieldGuideData: Invalid Component")
+        );
+
         return;
     }
 
+    // 저장된 도감 등록 목록과 몬스터 기록 복원
     FieldGuideComponent->RestoreGuideData(
         SavedGuideEntries,
         SavedMonsterKillCounts
     );
 
-    UE_LOG(LogTemp, Log, TEXT("[A7] FieldGuide Data Applied"));
+    // 현재 조종 중인 플레이어의 도감 컴포넌트라면
+    // 저장된 도감 보너스도 함께 복원한다.
+    UWorld* World = GetWorld();
+
+    APawn* CurrentPawn = World
+        ? UGameplayStatics::GetPlayerPawn(World, 0)
+        : nullptr;
+
+    if (IsValid(CurrentPawn) &&
+        FieldGuideComponent->GetOwner() == CurrentPawn)
+    {
+        RestoreSavedGuideStatBonuses();
+    }
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[A7] FieldGuide Data Applied")
+    );
 }
 
 void UA7GameInstance::RememberGuideEntry(FName EntryID)
@@ -798,7 +831,8 @@ void UA7GameInstance::RememberGuideEntry(FName EntryID)
         return;
     }
 
-    // 기존 기록은 유지하고 새로운 ID만 추가
+    // 도감 등록 ID만 보관한다.
+    // 스탯 보너스 지급은 FieldGuideComponent가 담당한다.
     SavedGuideEntries.AddUnique(EntryID);
 
     UE_LOG(
@@ -1773,6 +1807,19 @@ bool UA7GameInstance::ValidateSavedPotionChestIDs() const
 
 bool UA7GameInstance::RestoreSavedPlayerHealth()
 {
+    // 저장된 현재 HP를 적용하기 전에
+    // 도감 최대 HP 보너스를 먼저 복원한다.
+    if (!RestoreSavedGuideStatBonuses())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Health] Waiting For Guide Bonus Restore")
+        );
+
+        return false;
+    }
+
     // 체력 복원이 필요하지 않은 경우
     if (!bPendingHealthRestore)
     {
@@ -1845,6 +1892,174 @@ bool UA7GameInstance::RestoreSavedPlayerHealth()
         TEXT("[A7 Health] Restored: %.1f / %.1f"),
         Health->GetCurrentHP(),
         Health->GetMaxHP());
+
+    return true;
+}
+
+bool UA7GameInstance::CalculateSavedGuideStatBonuses(
+    const UA7FieldGuideComponent* FieldGuide,
+    float& OutBonusMaxHP,
+    float& OutBonusAttack,
+    float& OutBonusDefense
+) const
+{
+    // 계산 결과 초기화
+    OutBonusMaxHP = 0.0f;
+    OutBonusAttack = 0.0f;
+    OutBonusDefense = 0.0f;
+
+    if (!IsValid(FieldGuide))
+    {
+        return false;
+    }
+
+    // 같은 도감 ID를 중복 계산하지 않도록 관리
+    TSet<FName> ProcessedIDs;
+
+    // GameInstance가 기억하고 있는 도감 ID 확인
+    for (const FName& EntryID : SavedGuideEntries)
+    {
+        if (EntryID.IsNone() || ProcessedIDs.Contains(EntryID))
+        {
+            continue;
+        }
+
+        ProcessedIDs.Add(EntryID);
+
+        // 해당 도감 항목 정보 조회
+        FA7GuideEntry Entry;
+
+        if (!FieldGuide->GetGuideEntry(EntryID, Entry))
+        {
+            continue;
+        }
+
+        // 몬스터는 스탯 보너스 없음
+        if (Entry.Category == EA7GuideCategory::Monster)
+        {
+            continue;
+        }
+
+        const float Amount =
+            FMath::Max(Entry.BonusStatAmount, 0.0f);
+
+        // 지정된 스탯 한 종류만 합산
+        switch (Entry.BonusStatType)
+        {
+        case ECodexBonusStatType::Health:
+            OutBonusMaxHP += Amount;
+            break;
+
+        case ECodexBonusStatType::Attack:
+            OutBonusAttack += Amount;
+            break;
+
+        case ECodexBonusStatType::Defense:
+            OutBonusDefense += Amount;
+            break;
+
+        case ECodexBonusStatType::None:
+        default:
+            break;
+        }
+    }
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[A7 GuideBonus] Calculated HP=%.1f Attack=%.1f Defense=%.1f"),
+        OutBonusMaxHP,
+        OutBonusAttack,
+        OutBonusDefense
+    );
+
+    return true;
+}
+
+bool UA7GameInstance::RestoreSavedGuideStatBonuses()
+{
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return false;
+    }
+
+    APawn* CurrentPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(CurrentPawn))
+    {
+        return false;
+    }
+
+    UA7FieldGuideComponent* FieldGuide =
+        CurrentPawn->FindComponentByClass<UA7FieldGuideComponent>();
+
+    UStatComponent* Stats =
+        CurrentPawn->FindComponentByClass<UStatComponent>();
+
+    if (!IsValid(FieldGuide) || !IsValid(Stats))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 GuideBonus] Required Component Missing")
+        );
+
+        return false;
+    }
+
+    float BonusHP = 0.0f;
+    float BonusAttack = 0.0f;
+    float BonusDefense = 0.0f;
+
+    // 저장된 도감 ID를 기준으로 보너스 합계 계산
+    if (!CalculateSavedGuideStatBonuses(
+        FieldGuide,
+        BonusHP,
+        BonusAttack,
+        BonusDefense))
+    {
+        return false;
+    }
+
+    // 도감 보너스만 저장된 합계로 교체한다.
+    // 기존 보너스에 더하지 않으므로 중복 적용되지 않는다.
+    Stats->SetFieldGuideBonuses(
+        BonusHP,
+        BonusAttack,
+        BonusDefense
+    );
+
+    // 실제 적용된 값 확인
+    const bool bRestored =
+        FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusMaxHP(), BonusHP) &&
+        FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusAttack(), BonusAttack) &&
+        FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusDefense(), BonusDefense);
+
+    if (!bRestored)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 GuideBonus] Restore Mismatch")
+        );
+
+        return false;
+    }
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 GuideBonus] Restored HP=%.1f ATK=%.1f DEF=%.1f"),
+        BonusHP,
+        BonusAttack,
+        BonusDefense
+    );
 
     return true;
 }
