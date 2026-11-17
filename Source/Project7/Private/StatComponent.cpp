@@ -69,11 +69,28 @@ void UStatComponent::AddExtraBonus(float AddMaxHP, float AddAttack, float AddDef
 	RecalculateBonuses();
 }
 
+void UStatComponent::SetFieldGuideBonuses(float NewMaxHP, float NewAttack, float NewDefense)
+{
+	FieldGuideMaxHP = NewMaxHP;
+	FieldGuideAttack = NewAttack;
+	FieldGuideDefense = NewDefense;
+
+	// 합계를 처음부터 다시 계산하므로 같은 값으로 여러 번 불러도 결과가 같다
+	RecalculateBonuses();
+}
+
+void UStatComponent::GetFieldGuideBonuses(float& OutMaxHP, float& OutAttack, float& OutDefense) const
+{
+	OutMaxHP = FieldGuideMaxHP;
+	OutAttack = FieldGuideAttack;
+	OutDefense = FieldGuideDefense;
+}
+
 void UStatComponent::RecalculateBonuses()
 {
-	BonusMaxHP = ExtraMaxHP;
-	BonusAttack = ExtraAttack;
-	BonusDefense = ExtraDefense;
+	BonusMaxHP = ExtraMaxHP + FieldGuideMaxHP;
+	BonusAttack = ExtraAttack + FieldGuideAttack;
+	BonusDefense = ExtraDefense + FieldGuideDefense;
 
 	for (const int32 Index : UnlockedGuideBonuses)
 	{
