@@ -762,11 +762,6 @@ void UA7GameInstance::CaptureFieldGuideData(UA7FieldGuideComponent* FieldGuideCo
         SavedGuideEntries.AddUnique(EntryID);
     }
 
-    for (const FName& EntryID : CurrentEntries)
-    {
-        RememberGuideEntry(EntryID);
-    }
-
     // 몬스터 처치 기록도 기존 횟수와 비교해 병합
     const TMap<FName, int32> CurrentKillCounts =
         FieldGuideComponent->GetMonsterGuideKillCounts();
@@ -788,20 +783,45 @@ void UA7GameInstance::CaptureFieldGuideData(UA7FieldGuideComponent* FieldGuideCo
     );
 }
 
-void UA7GameInstance::ApplyFieldGuideData(UA7FieldGuideComponent* FieldGuideComponent)
+void UA7GameInstance::ApplyFieldGuideData(
+    UA7FieldGuideComponent* FieldGuideComponent)
 {
     if (!IsValid(FieldGuideComponent))
     {
-        UE_LOG(LogTemp, Warning, TEXT("[A7] ApplyFieldGuideData: Invalid Component"));
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7] ApplyFieldGuideData: Invalid Component")
+        );
+
         return;
     }
 
+    // 저장된 도감 등록 목록과 몬스터 기록 복원
     FieldGuideComponent->RestoreGuideData(
         SavedGuideEntries,
         SavedMonsterKillCounts
     );
 
-    UE_LOG(LogTemp, Log, TEXT("[A7] FieldGuide Data Applied"));
+    // 현재 조종 중인 플레이어의 도감 컴포넌트라면
+    // 저장된 도감 보너스도 함께 복원한다.
+    UWorld* World = GetWorld();
+
+    APawn* CurrentPawn = World
+        ? UGameplayStatics::GetPlayerPawn(World, 0)
+        : nullptr;
+
+    if (IsValid(CurrentPawn) &&
+        FieldGuideComponent->GetOwner() == CurrentPawn)
+    {
+        RestoreSavedGuideStatBonuses();
+    }
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[A7] FieldGuide Data Applied")
+    );
 }
 
 void UA7GameInstance::RememberGuideEntry(FName EntryID)
@@ -811,51 +831,9 @@ void UA7GameInstance::RememberGuideEntry(FName EntryID)
         return;
     }
 
-    // 현재 플레이어 확인
-    UWorld* World = GetWorld();
-
-    APawn* CurrentPawn = World
-        ? UGameplayStatics::GetPlayerPawn(World, 0)
-        : nullptr;
-
-    // 새로운 플레이어가 생성되었다면
-    // 이전 플레이어의 보너스 추적 기록 초기화
-    if (IsValid(CurrentPawn) &&
-        GuideBonusTrackedPawn.Get() != CurrentPawn)
-    {
-        GuideBonusTrackedPawn = CurrentPawn;
-        GuideBonusAppliedEntryIDs.Empty();
-    }
-
-    // 기존 도감 등록 기록은 그대로 유지
+    // 도감 등록 ID만 보관한다.
+    // 스탯 보너스 지급은 FieldGuideComponent가 담당한다.
     SavedGuideEntries.AddUnique(EntryID);
-
-    // 실제 플레이어의 도감 컴포넌트 확인
-    if (IsValid(CurrentPawn))
-    {
-        UA7FieldGuideComponent* FieldGuide =
-            CurrentPawn->FindComponentByClass<UA7FieldGuideComponent>();
-
-        if (IsValid(FieldGuide))
-        {
-            FA7GuideEntry Entry;
-
-            // 실제 도감에 존재하는 항목인지 확인
-            if (FieldGuide->GetGuideEntry(EntryID, Entry))
-            {
-                // 몬스터는 스탯 보너스를 지급하지 않음
-                if (Entry.Category != EA7GuideCategory::Monster)
-                {
-                    // 현재 플레이어의 도감에 등록되어 있는지 확인
-                    if (FieldGuide->IsEntryRegistered(EntryID))
-                    {
-                        // 이미 지급된 도감 ID로 기록
-                        GuideBonusAppliedEntryIDs.Add(EntryID);
-                    }
-                }
-            }
-        }
-    }
 
     UE_LOG(
         LogTemp,
@@ -1829,6 +1807,19 @@ bool UA7GameInstance::ValidateSavedPotionChestIDs() const
 
 bool UA7GameInstance::RestoreSavedPlayerHealth()
 {
+    // 저장된 현재 HP를 적용하기 전에
+    // 도감 최대 HP 보너스를 먼저 복원한다.
+    if (!RestoreSavedGuideStatBonuses())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Health] Waiting For Guide Bonus Restore")
+        );
+
+        return false;
+    }
+
     // 체력 복원이 필요하지 않은 경우
     if (!bPendingHealthRestore)
     {
@@ -2019,50 +2010,11 @@ bool UA7GameInstance::RestoreSavedGuideStatBonuses()
         return false;
     }
 
-    // 같은 플레이어에게 이미 보너스 지급 기록이 있다면
-    // 무조건 다시 더하지 않는다.
-    if (GuideBonusTrackedPawn.Get() == CurrentPawn)
-    {
-        for (const FName& EntryID : SavedGuideEntries)
-        {
-            FA7GuideEntry Entry;
-
-            if (!FieldGuide->GetGuideEntry(EntryID, Entry))
-            {
-                // 알 수 없는 항목은 여기서 판정하지 않는다.
-                continue;
-            }
-
-            if (Entry.Category == EA7GuideCategory::Monster ||
-                Entry.BonusStatType == ECodexBonusStatType::None ||
-                Entry.BonusStatAmount <= 0.0f)
-            {
-                continue;
-            }
-
-            if (!GuideBonusAppliedEntryIDs.Contains(EntryID))
-            {
-                UE_LOG(
-                    LogTemp,
-                    Warning,
-                    TEXT("[A7 GuideBonus] Existing Pawn Has Untracked Bonus: %s"),
-                    *EntryID.ToString()
-                );
-
-                // 현재 플레이어의 보너스 지급 여부가 불확실하므로
-                // 중복 지급 위험을 피하기 위해 중단한다.
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    // 새 플레이어의 저장된 보너스 합계 계산
     float BonusHP = 0.0f;
     float BonusAttack = 0.0f;
     float BonusDefense = 0.0f;
 
+    // 저장된 도감 ID를 기준으로 보너스 합계 계산
     if (!CalculateSavedGuideStatBonuses(
         FieldGuide,
         BonusHP,
@@ -2072,43 +2024,38 @@ bool UA7GameInstance::RestoreSavedGuideStatBonuses()
         return false;
     }
 
-    // 실제 스탯 보너스 적용
-    if (BonusHP > 0.0f ||
-        BonusAttack > 0.0f ||
-        BonusDefense > 0.0f)
+    // 도감 보너스만 저장된 합계로 교체한다.
+    // 기존 보너스에 더하지 않으므로 중복 적용되지 않는다.
+    Stats->SetFieldGuideBonuses(
+        BonusHP,
+        BonusAttack,
+        BonusDefense
+    );
+
+    // 실제 적용된 값 확인
+    const bool bRestored =
+        FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusMaxHP(), BonusHP) &&
+        FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusAttack(), BonusAttack) &&
+        FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusDefense(), BonusDefense);
+
+    if (!bRestored)
     {
-        Stats->AddExtraBonus(
-            BonusHP,
-            BonusAttack,
-            BonusDefense
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 GuideBonus] Restore Mismatch")
         );
-    }
 
-    // 복원한 플레이어와 도감 항목 기록
-    GuideBonusTrackedPawn = CurrentPawn;
-    GuideBonusAppliedEntryIDs.Empty();
-
-    for (const FName& EntryID : SavedGuideEntries)
-    {
-        FA7GuideEntry Entry;
-
-        if (!FieldGuide->GetGuideEntry(EntryID, Entry))
-        {
-            continue;
-        }
-
-        if (Entry.Category != EA7GuideCategory::Monster &&
-            Entry.BonusStatType != ECodexBonusStatType::None &&
-            Entry.BonusStatAmount > 0.0f)
-        {
-            GuideBonusAppliedEntryIDs.Add(EntryID);
-        }
+        return false;
     }
 
     UE_LOG(
         LogTemp,
         Warning,
-        TEXT("[A7 GuideBonus] Restored HP=%.1f Attack=%.1f Defense=%.1f"),
+        TEXT("[A7 GuideBonus] Restored HP=%.1f ATK=%.1f DEF=%.1f"),
         BonusHP,
         BonusAttack,
         BonusDefense
