@@ -61,6 +61,8 @@ namespace
 UCombatComponent::UCombatComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
+
+	DefaultProjectileClass = APlayerProjectile::StaticClass();
 }
 
 void UCombatComponent::BeginPlay()
@@ -163,9 +165,23 @@ bool UCombatComponent::TrySkill(EAttackType SkillType)
 	return true;
 }
 
-bool UCombatComponent::StartAttack(const FAttackData& Data, ECharacterState State, float ExtraDamageScale)
+bool UCombatComponent::StartAttack(const FAttackData& InData, ECharacterState State, float ExtraDamageScale)
 {
 	APlayerCharacter* Char = GetOwnerCharacter();
+
+	FAttackData Data = InData;
+
+	// 공격마다 Projectile Class 를 안 넣었으면 기본 투사체 사용 (근접으로 쓰려면 DefaultProjectileClass 를 None)
+	if (!Data.ProjectileClass && DefaultProjectileClass)
+	{
+		Data.ProjectileClass = DefaultProjectileClass;
+	}
+
+	// 스킬 전용 모션이 아직 없으면 평타 1타 몽타주를 빌려 쓴다
+	if (!Data.Montage && ComboAttacks.Num() > 0 && ComboAttacks[0].Montage)
+	{
+		Data.Montage = ComboAttacks[0].Montage;
+	}
 
 	if (!Char || !Data.Montage)
 	{
@@ -608,9 +624,10 @@ bool UCombatComponent::ApplyHitCommon(AActor* Target, const FVector& HitLocation
 		return false;
 	}
 
-	// 이미 죽은 적은 무시 (팀원의 HealthComponent 사용)
+	// 체력이 있는 대상(몬스터 / 보스)만 때린다.
+	//  - 도감용 동물, 다른 플레이어, 이미 죽은 적은 무시 (투사체도 그냥 통과)
 	UHealthComponent* TargetHealth = Target->FindComponentByClass<UHealthComponent>();
-	if (TargetHealth && TargetHealth->IsDead())
+	if (!TargetHealth || TargetHealth->IsDead() || Target->IsA<APlayerCharacter>())
 	{
 		return false;
 	}

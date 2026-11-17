@@ -145,6 +145,11 @@ protected:
 
 	/* ================= 원거리 조준 ================= */
 
+	// 공격 데이터에 Projectile Class 가 비어 있을 때 쓸 기본 투사체.
+	// 기본값 = PlayerProjectile -> 모든 공격이 원거리. 근접 공격으로 쓰려면 None 으로 비운다.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combat|Ranged")
+	TSubclassOf<APlayerProjectile> DefaultProjectileClass;
+
 	// true: 카메라가 보는 방향으로 쏜다 / false: 이동 입력 방향(없으면 캐릭터 정면)으로 쏜다
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Combat|Ranged")
 	bool bAimWithCamera = true;

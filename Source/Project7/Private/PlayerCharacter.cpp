@@ -7,6 +7,8 @@
 #include "CombatComponent.h"
 #include "PotionComponent.h"
 #include "InteractionComponent.h"
+#include "GuideInteractionComponent.h"
+#include "A7GuideInteractable.h"
 #include "A7FieldGuideComponent.h"
 #include "A7GameMode.h"
 
@@ -422,7 +424,7 @@ void APlayerCharacter::OnDodge()
 {
 	// 평타 중에는 회피로 캔슬 가능 (스킬은 불가)
 	const bool bCanCancelAttack = CharacterState == ECharacterState::Attacking;
-	if (!DodgeMontage || GetCharacterMovement()->IsFalling())
+	if (GetCharacterMovement()->IsFalling())
 	{
 		return;
 	}
@@ -439,9 +441,32 @@ void APlayerCharacter::OnDodge()
 	// 입력 방향으로 구른다 (입력이 없으면 바라보는 방향)
 	FaceMovementInputDirection();
 
-	if (!PlayActionMontage(DodgeMontage, ECharacterState::Dodging))
+	float LaunchStrength = DodgeLaunchStrength;
+
+	if (DodgeMontage)
 	{
-		return;
+		if (!PlayActionMontage(DodgeMontage, ECharacterState::Dodging))
+		{
+			return;
+		}
+	}
+	else
+	{
+		// 회피 모션이 아직 없을 때: 모션 없이 빠르게 미끄러지는 회피 (무적 포함)
+		const int32 Serial = ++ActionSerial;   // 끊긴 공격 몽타주의 종료 콜백 무시
+		StopAnimMontage();
+		bCurrentActionSuperArmor = false;
+		SetCharacterState(ECharacterState::Dodging);
+
+		GetWorldTimerManager().SetTimer(DodgeEndTimerHandle, FTimerDelegate::CreateWeakLambda(this, [this, Serial]()
+		{
+			if (Serial == ActionSerial && CharacterState == ECharacterState::Dodging)
+			{
+				ReturnToIdle();
+			}
+		}), NoMontageDodgeDuration, false);
+
+		LaunchStrength = FMath::Max(LaunchStrength, NoMontageDodgeStrength);
 	}
 
 	// 무적 시간 (i-frame)
@@ -457,10 +482,10 @@ void APlayerCharacter::OnDodge()
 		TM.SetTimer(DodgeInvincibleTimerHandle, this, &APlayerCharacter::RemoveInvincibleLock, DodgeInvincibleTime, false);
 	}
 
-	// 루트모션 없는 회피 애니메이션용
-	if (DodgeLaunchStrength > 0.0f)
+	// 루트모션 없는 회피 애니메이션용 (모션이 없을 때도 사용)
+	if (LaunchStrength > 0.0f)
 	{
-		LaunchCharacter(GetActorForwardVector() * DodgeLaunchStrength, true, false);
+		LaunchCharacter(GetActorForwardVector() * LaunchStrength, true, false);
 	}
 }
 
@@ -504,6 +529,25 @@ float APlayerCharacter::TakeDamage(float DamageAmount, const FDamageEvent& Damag
 	}
 
 	return FinalDamage;
+}
+
+void APlayerCharacter::FellOutOfWorld(const UDamageType& DmgType)
+{
+	// 기본 동작(Destroy)을 쓰면 캐릭터가 사라져서 게임이 멈춘다 -> 사망 처리 후 PlayerStart 에서 부활
+	if (IsDead())
+	{
+		return;
+	}
+
+	UE_LOG(LogTemp, Warning, TEXT("[Player] Fell out of world -> death / respawn"));
+
+	// 더 떨어지지 않도록 그 자리에 고정 (부활 시 Walking 으로 복구)
+	GetCharacterMovement()->StopMovementImmediately();
+	GetCharacterMovement()->DisableMovement();
+
+	// 방어력 / 무적을 거치지 않고 체력 전부를 깎는다 -> HealthComponent OnDeath -> HandleDeath
+	const float LethalDamage = HealthComponent->GetCurrentHP() + 1.0f;
+	Super::TakeDamage(LethalDamage, FDamageEvent(DmgType.GetClass()), nullptr, nullptr);
 }
 
 void APlayerCharacter::PlayHitReact(AActor* DamageCauser)
@@ -628,6 +672,7 @@ void APlayerCharacter::Revive(const FTransform& RespawnTransform)
 	FTimerManager& TM = GetWorldTimerManager();
 	TM.ClearTimer(RespawnTimerHandle);
 	TM.ClearTimer(DodgeInvincibleTimerHandle);
+	TM.ClearTimer(DodgeEndTimerHandle);
 	TM.ClearTimer(HitInvincibleTimerHandle);
 	InvincibleLockCount = 0;
 
@@ -702,6 +747,19 @@ void APlayerCharacter::OnInteract()
 	}
 
 	AActor* Target = InteractionComponent->GetFocusedActor();
+
+	// 내 탐색에 안 잡혔어도, HUD 안내(팀원 GuideInteractionComponent)가 잡고 있는 도감 대상이면 사용
+	if (!Target)
+	{
+		if (UGuideInteractionComponent* GuideInteraction = FindComponentByClass<UGuideInteractionComponent>())
+		{
+			if (GuideInteraction->CanInteract())
+			{
+				Target = GuideInteraction->GetInteractionTarget();
+			}
+		}
+	}
+
 	if (!Target)
 	{
 		return;
@@ -720,7 +778,19 @@ void APlayerCharacter::OnInteract()
 	}
 	else
 	{
-		InteractionComponent->InteractWith(Target);
+		InteractNow(Target);
+	}
+}
+
+void APlayerCharacter::InteractNow(AActor* Target)
+{
+	InteractionComponent->InteractWith(Target);
+
+	// 도감 등록이 끝난 대상은 HUD 의 "조사하기" 안내를 내린다
+	// (팀원 GuideInteractionComponent 는 자기 TryInteract 로 조사할 때만 스스로 갱신하므로)
+	if (UGuideInteractionComponent* GuideInteraction = FindComponentByClass<UGuideInteractionComponent>())
+	{
+		GuideInteraction->RefreshInteractionTarget();
 	}
 }
 
@@ -731,7 +801,7 @@ void APlayerCharacter::ApplyPendingInteraction()
 
 	if (Target)
 	{
-		InteractionComponent->InteractWith(Target);
+		InteractNow(Target);
 	}
 }
 
