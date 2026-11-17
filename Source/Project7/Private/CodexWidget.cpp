@@ -280,11 +280,22 @@ void UCodexWidget::RebuildEntryList()
 
     if (UI_CodexDetail)
     {
-        // 실제 플레이 스테이지가 아니라 UI에서 선택한 스테이지를 전달한다.
-        UI_CodexDetail->SetSelectedStage(SelectedStage);
+        // 상단 스테이지 정보는 빈 목록에서도 표시한다.
+        UI_CodexDetail->SetVisibility(
+            ESlateVisibility::SelfHitTestInvisible
+        );
 
-        UI_CodexDetail->SetSelectedEntryTracking(false);
-        UI_CodexDetail->SetVisibility(ESlateVisibility::Hidden);
+        const float ProgressPercent = IsValid(FieldGuideComponent)
+            ? FieldGuideComponent->GetStageCollectionProgress(SelectedStage)
+            : 0.0f;
+
+        UI_CodexDetail->SetStageProgress(
+            SelectedStage,
+            ProgressPercent
+        );
+
+        // 목록을 다시 만드는 동안 항목 상세 영역만 숨긴다.
+        UI_CodexDetail->SetHasEntryContent(false);
     }
 
     if (!IsValid(FieldGuideComponent) ||
@@ -556,6 +567,7 @@ void UCodexWidget::HandleEntryClicked(FName EntryID)
     RefreshEntry();
 }
 
+// 현재 목록 상태, 스테이지 수집률, 선택 항목을 갱신한다.
 void UCodexWidget::RefreshEntry()
 {
     if (!bScreenConstructed)
@@ -563,17 +575,34 @@ void UCodexWidget::RefreshEntry()
         return;
     }
 
+    // 선택한 스테이지 전체의 수집률을 사용한다.
+    // 종류 필터나 선택한 개별 항목에는 영향을 받지 않는다.
+    if (UI_CodexDetail)
+    {
+        UI_CodexDetail->SetVisibility(
+            ESlateVisibility::SelfHitTestInvisible
+        );
+
+        const float ProgressPercent = IsValid(FieldGuideComponent)
+            ? FieldGuideComponent->GetStageCollectionProgress(SelectedStage)
+            : 0.0f;
+
+        UI_CodexDetail->SetStageProgress(
+            SelectedStage,
+            ProgressPercent
+        );
+    }
+
     if (!IsValid(FieldGuideComponent))
     {
         if (UI_CodexDetail)
         {
-            UI_CodexDetail->SetSelectedEntryTracking(false);
-            UI_CodexDetail->SetVisibility(ESlateVisibility::Hidden);
+            UI_CodexDetail->SetHasEntryContent(false);
         }
+
         return;
     }
 
-    // 방향계와 동일한 탐사 컴포넌트에서 추적 상태를 읽는다.
     UA7ExplorationComponent* Exploration = nullptr;
 
     if (APawn* Pawn = GetOwningPlayerPawn())
@@ -587,6 +616,7 @@ void UCodexWidget::RefreshEntry()
         ? Exploration->GetCurrentTargetID()
         : NAME_None;
 
+    // 목록의 발견·선택·추적 상태를 갱신한다.
     for (const auto& Pair : EntrySlots)
     {
         if (!IsValid(Pair.Value.Get()))
@@ -597,7 +627,8 @@ void UCodexWidget::RefreshEntry()
         Pair.Value->SetEntryState(
             FieldGuideComponent->IsEntryRegistered(Pair.Key),
             Pair.Key == SelectedEntryID,
-            !TrackingID.IsNone() && Pair.Key == TrackingID);
+            !TrackingID.IsNone() && Pair.Key == TrackingID
+        );
     }
 
     RefreshEntryDistances();
@@ -609,23 +640,23 @@ void UCodexWidget::RefreshEntry()
 
     FA7GuideEntry EntryData;
 
-    // 현재 목록에 선택 항목이 없으면 상세 화면을 숨긴다.
     if (!EntrySlots.Contains(SelectedEntryID) ||
         !FieldGuideComponent->GetGuideEntry(
-            SelectedEntryID, EntryData))
+            SelectedEntryID,
+            EntryData))
     {
-        UI_CodexDetail->SetSelectedEntryTracking(false);
-        UI_CodexDetail->SetVisibility(ESlateVisibility::Hidden);
+        // 목록이 비어도 상단 제목과 게이지는 유지한다.
+        UI_CodexDetail->SetHasEntryContent(false);
         return;
     }
 
     const bool bCollected =
         FieldGuideComponent->IsEntryRegistered(SelectedEntryID);
 
-    UI_CodexDetail->SetVisibility(
-        ESlateVisibility::SelfHitTestInvisible);
-
-    UI_CodexDetail->SetEntryContent(EntryData, bCollected);
+    UI_CodexDetail->SetEntryContent(
+        EntryData,
+        bCollected
+    );
 
     const bool bSelectedTracking =
         EntryData.Category == EA7GuideCategory::Interactive &&
@@ -633,7 +664,11 @@ void UCodexWidget::RefreshEntry()
         !TrackingID.IsNone() &&
         SelectedEntryID == TrackingID;
 
-    UI_CodexDetail->SetSelectedEntryTracking(bSelectedTracking);
+    UI_CodexDetail->SetSelectedEntryTracking(
+        bSelectedTracking
+    );
+
+    UI_CodexDetail->SetHasEntryContent(true);
 }
 
 void UCodexWidget::HandleGuideEntryRegistered(FName EntryID)

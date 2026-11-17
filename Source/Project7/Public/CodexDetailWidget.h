@@ -14,6 +14,7 @@ class UWidgetAnimation;
 class UButton;
 class UTexture2D;
 class UCanvasPanel;
+class UProgressBar;
 
 // 상세 화면의 추적 버튼 클릭을 부모 도감에 전달한다.
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FCodexGuideRequested);
@@ -48,6 +49,18 @@ public:
     // 도감에서 선택한 스테이지를 받아 상세 배경을 변경한다.
     UFUNCTION(BlueprintCallable, Category = "Codex|Stage")
     void SetSelectedStage(EA7GuideStage NewStage);
+
+    // 선택한 스테이지의 제목과 수집률을 표시한다.
+    // ProgressPercent는 0~100 범위다.
+    UFUNCTION(BlueprintCallable, Category = "Codex|Stage")
+    void SetStageProgress(
+        EA7GuideStage NewStage,
+        float ProgressPercent
+    );
+
+    // 목록이 비면 항목 상세 영역만 숨기고 상단 게이지는 유지한다.
+    UFUNCTION(BlueprintCallable, Category = "Codex|Entry")
+    void SetHasEntryContent(bool bHasEntry);
 
 protected:
 
@@ -145,6 +158,30 @@ protected:
     // 게임에서는 부모 도감에서 선택한 스테이지를 전달한다.
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Codex|Stage")
     EA7GuideStage SelectedStage = EA7GuideStage::StageA;
+
+    // 상단 게이지와 별도로 숨길 항목 상세 영역.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UCanvasPanel> CV_EntryDetail;
+
+    // 스테이지 수집률 게이지.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UProgressBar> PB_Title_Gauge_Blue;
+
+    // 수집률 퍼센트 텍스트.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UTextBlock> T_Title_NumPercent;
+
+    // 선택한 스테이지의 제목 이미지.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UImage> IM_Title_Stage;
+
+    // 숲속 길 제목 이미지.
+    UPROPERTY(EditDefaultsOnly, Category = "Codex|Stage Images")
+    TObjectPtr<UTexture2D> StageATitleTexture;
+
+    // 사막 길 제목 이미지.
+    UPROPERTY(EditDefaultsOnly, Category = "Codex|Stage Images")
+    TObjectPtr<UTexture2D> StageBTitleTexture;
 
 private:
     // 현재 보너스 종류에 맞게 글자, 색상, 폰트를 갱신한다.
