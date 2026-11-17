@@ -45,6 +45,10 @@ public:
     UPROPERTY(BlueprintAssignable, Category = "Codex|Events")
     FCodexGuideRequested OnGuideRequested;
 
+    // 도감에서 선택한 스테이지를 받아 상세 배경을 변경한다.
+    UFUNCTION(BlueprintCallable, Category = "Codex|Stage")
+    void SetSelectedStage(EA7GuideStage NewStage);
+
 protected:
 
     // 상세 화면에 표시할 이름.
@@ -125,6 +129,23 @@ protected:
     UPROPERTY(EditDefaultsOnly, Category = "Codex|Tracking Images")
     TObjectPtr<UTexture2D> GuideCompleteTexture;
 
+    // 항목 이미지 뒤에 표시되는 스테이지 배경.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UImage> IM_Image_Stage_Bot;
+
+    // 숲속 길 상세 배경.
+    UPROPERTY(EditDefaultsOnly, Category = "Codex|Stage Images")
+    TObjectPtr<UTexture2D> StageABackgroundTexture;
+
+    // 사막 길 상세 배경.
+    UPROPERTY(EditDefaultsOnly, Category = "Codex|Stage Images")
+    TObjectPtr<UTexture2D> StageBBackgroundTexture;
+
+    // 디자이너 미리보기용 값.
+    // 게임에서는 부모 도감에서 선택한 스테이지를 전달한다.
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Codex|Stage")
+    EA7GuideStage SelectedStage = EA7GuideStage::StageA;
+
 private:
     // 현재 보너스 종류에 맞게 글자, 색상, 폰트를 갱신한다.
     void RefreshBonusStat();
@@ -147,4 +168,7 @@ private:
 
     // 버튼의 이미지·표시 여부·클릭 가능 여부를 갱신한다.
     void RefreshGuideButton();
+
+    // 선택한 스테이지에 맞는 배경을 적용한다.
+    void RefreshStageBackground();
 };

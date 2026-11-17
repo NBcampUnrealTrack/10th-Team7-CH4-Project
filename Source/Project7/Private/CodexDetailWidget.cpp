@@ -36,14 +36,15 @@ void UCodexDetailWidget::NativeConstruct()
     RefreshTrackingAnimation();
 }
 
-// 디자이너에서는 회전 이미지를 보여 위치를 편집할 수 있게 한다.
-// 게임에서는 실제 추적 상태에 따라 표시한다.
+// 디자이너와 게임 화면에 보너스·스테이지 배경을 반영한다.
 void UCodexDetailWidget::NativePreConstruct()
 {
     Super::NativePreConstruct();
 
     RefreshBonusStat();
+    RefreshStageBackground();
 
+    // 디자이너에서는 회전 이미지를 보여 위치를 편집할 수 있게 한다.
     if (IsDesignTime())
     {
         if (IM_Guide_Button_Tracking_Rotation)
@@ -56,6 +57,7 @@ void UCodexDetailWidget::NativePreConstruct()
         return;
     }
 
+    // 게임에서는 실제 추적 상태에 맞춰 표시한다.
     RefreshGuideButton();
     RefreshTrackingAnimation();
 }
@@ -81,6 +83,7 @@ void UCodexDetailWidget::SetBonusStatType(
     BonusStatType = NewType;
 
     RefreshBonusStat();
+
 }
 
 // 실제 추적 상태를 전달받아 버튼과 회전 표시를 맞춘다.
@@ -377,4 +380,60 @@ void UCodexDetailWidget::RefreshGuideButton()
             ESlateVisibility::Hidden
         );
     }
+}
+
+// 부모 도감에서 선택한 스테이지를 전달받는다.
+void UCodexDetailWidget::SetSelectedStage(
+    EA7GuideStage NewStage)
+{
+    // 기존 테스트 데이터의 None은 숲속 길로 처리한다.
+    SelectedStage = NewStage == EA7GuideStage::None
+        ? EA7GuideStage::StageA
+        : NewStage;
+
+    RefreshStageBackground();
+}
+
+// 상세 이미지 뒤의 스테이지 배경을 변경한다.
+void UCodexDetailWidget::RefreshStageBackground()
+{
+    if (!IM_Image_Stage_Bot)
+    {
+        return;
+    }
+
+    UTexture2D* BackgroundTexture = nullptr;
+
+    switch (SelectedStage)
+    {
+    case EA7GuideStage::StageA:
+        BackgroundTexture = StageABackgroundTexture.Get();
+        break;
+
+    case EA7GuideStage::StageB:
+        BackgroundTexture = StageBBackgroundTexture.Get();
+        break;
+
+    default:
+        break;
+    }
+
+    if (!IsValid(BackgroundTexture))
+    {
+        // 설정이 빠진 경우 이전 스테이지 배경이 남지 않도록 숨긴다.
+        IM_Image_Stage_Bot->SetVisibility(
+            ESlateVisibility::Hidden
+        );
+        return;
+    }
+
+    // 디자이너에서 정한 크기를 유지하며 이미지만 교체한다.
+    IM_Image_Stage_Bot->SetBrushFromTexture(
+        BackgroundTexture,
+        false
+    );
+
+    IM_Image_Stage_Bot->SetVisibility(
+        ESlateVisibility::HitTestInvisible
+    );
 }

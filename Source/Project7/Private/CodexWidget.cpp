@@ -1,46 +1,79 @@
 ﻿#include "CodexWidget.h"
 
-#include "A7FieldGuideComponent.h"
 #include "A7ExplorationComponent.h"
+#include "A7GameMode.h"
+#include "A7GuideInteractable.h"
 #include "CodexDetailWidget.h"
 #include "CodexEntrySlotWidget.h"
 
+#include "Components/Button.h"
+#include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/UniformGridPanel.h"
 #include "Components/UniformGridSlot.h"
-#include "GameFramework/Pawn.h"
-#include "InputCoreTypes.h"
-#include "Input/Reply.h"
 
-#include "A7GameMode.h"
-#include "A7GuideInteractable.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
-#include "Components/Button.h"
+#include "GameFramework/Pawn.h"
+#include "Input/Reply.h"
+#include "InputCoreTypes.h"
 
+#include "Engine/Texture2D.h"
+#include "Styling/SlateTypes.h"
+
+// 버튼 이벤트는 위젯 초기화 시 한 번 연결한다.
 void UCodexWidget::NativeOnInitialized()
 {
     Super::NativeOnInitialized();
 
-    // 도감에서 키보드 입력을 받을 수 있도록 한다.
     SetIsFocusable(true);
 
     if (UI_CodexDetail)
     {
-        // 상세 화면의 추적 버튼 연결.
         UI_CodexDetail->OnGuideRequested.AddUniqueDynamic(
-            this,
-            &UCodexWidget::HandleGuideRequested
-        );
+            this, &UCodexWidget::HandleGuideRequested);
     }
 
     if (BTN_ESC)
     {
-        // 오른쪽 위 닫기 버튼 연결.
         BTN_ESC->OnClicked.AddUniqueDynamic(
-            this,
-            &UCodexWidget::RequestClose
-        );
+            this, &UCodexWidget::RequestClose);
+    }
+
+    if (BTN_StageA)
+    {
+        BTN_StageA->OnClicked.AddUniqueDynamic(
+            this, &UCodexWidget::HandleStageAClicked);
+    }
+
+    if (BTN_StageB)
+    {
+        BTN_StageB->OnClicked.AddUniqueDynamic(
+            this, &UCodexWidget::HandleStageBClicked);
+    }
+
+    if (BTN_CategoryAll)
+    {
+        BTN_CategoryAll->OnClicked.AddUniqueDynamic(
+            this, &UCodexWidget::HandleCategoryAllClicked);
+    }
+
+    if (BTN_CategoryObject)
+    {
+        BTN_CategoryObject->OnClicked.AddUniqueDynamic(
+            this, &UCodexWidget::HandleCategoryObjectClicked);
+    }
+
+    if (BTN_CategoryCollectible)
+    {
+        BTN_CategoryCollectible->OnClicked.AddUniqueDynamic(
+            this, &UCodexWidget::HandleCategoryCollectibleClicked);
+    }
+
+    if (BTN_CategoryMonster)
+    {
+        BTN_CategoryMonster->OnClicked.AddUniqueDynamic(
+            this, &UCodexWidget::HandleCategoryMonsterClicked);
     }
 }
 
@@ -52,12 +85,26 @@ void UCodexWidget::NativeConstruct()
     bCloseRequested = false;
     RefreshElapsed = 0.0f;
 
-    // 이전에 선택했던 항목을 그대로 이어받지 않는다.
     SelectedEntryID = NAME_None;
+    SelectedCategory = ECodexCategoryFilter::All;
+    SelectedStage = EA7GuideStage::StageA;
+
+    // 일반 열기는 현재 플레이 중인 스테이지를 기본으로 한다.
+    if (UWorld* World = GetWorld())
+    {
+        const AA7GameMode* GameMode =
+            Cast<AA7GameMode>(World->GetAuthGameMode());
+
+        if (GameMode &&
+            GameMode->CurrentStage == EA7StageType::StageB)
+        {
+            SelectedStage = EA7GuideStage::StageB;
+        }
+    }
 
     if (!PendingOpenEntryID.IsNone())
     {
-        // 최초 수집으로 자동 열리는 경우 수집한 항목을 우선한다.
+        // 최초 수집으로 자동 열릴 때는 수집한 항목을 우선한다.
         SelectedEntryID = PendingOpenEntryID;
     }
     else if (APawn* Pawn = GetOwningPlayerPawn())
@@ -67,12 +114,10 @@ void UCodexWidget::NativeConstruct()
 
         if (IsValid(Exploration))
         {
-            // 이미 완료된 추적 상태가 남아 있으면 정리한다.
             Exploration->CheckExplorationCompletion();
 
             if (Exploration->IsExploring())
             {
-                // 일반 열기에서는 현재 추적 중인 항목을 선택한다.
                 SelectedEntryID = Exploration->GetCurrentTargetID();
             }
         }
@@ -80,17 +125,17 @@ void UCodexWidget::NativeConstruct()
 
     PendingOpenEntryID = NAME_None;
 
-    BindGuideEvents();
+    // 자동 열기·추적 대상의 스테이지와 전체 필터로 맞춘다.
+    PrepareFilterForEntry(SelectedEntryID);
 
-    // 선택 ID가 없거나 목록에 없으면 기존 코드가 첫 항목을 선택한다.
+    BindGuideEvents();
     RebuildEntryList();
+    ScrollToSelectedEntry();
 }
 
 void UCodexWidget::NativeDestruct()
 {
     bScreenConstructed = false;
-
-    // 닫힌 화면이 등록 이벤트를 받지 않도록 해제한다.
     UnbindGuideEvents();
 
     Super::NativeDestruct();
@@ -98,13 +143,16 @@ void UCodexWidget::NativeDestruct()
 
 void UCodexWidget::NativeTick(
     const FGeometry& MyGeometry,
-    float InDeltaTime
-)
+    float InDeltaTime)
 {
     Super::NativeTick(MyGeometry, InDeltaTime);
 
-    // 방향계 등에서 추적 상태가 변경되어도 표시를 맞춘다.
-    // 목록 자체를 다시 생성하지 않고 상태만 갱신한다.
+    if (!bScreenConstructed)
+    {
+        return;
+    }
+
+    // 목록을 재생성하지 않고 발견·선택·추적·거리만 갱신한다.
     RefreshElapsed += InDeltaTime;
 
     if (RefreshElapsed >= 0.2f)
@@ -119,9 +167,7 @@ void UCodexWidget::BindGuideEvents()
     if (bScreenConstructed && IsValid(FieldGuideComponent))
     {
         FieldGuideComponent->OnGuideEntryRegistered.AddUniqueDynamic(
-            this,
-            &UCodexWidget::HandleGuideEntryRegistered
-        );
+            this, &UCodexWidget::HandleGuideEntryRegistered);
     }
 }
 
@@ -130,15 +176,12 @@ void UCodexWidget::UnbindGuideEvents()
     if (IsValid(FieldGuideComponent))
     {
         FieldGuideComponent->OnGuideEntryRegistered.RemoveDynamic(
-            this,
-            &UCodexWidget::HandleGuideEntryRegistered
-        );
+            this, &UCodexWidget::HandleGuideEntryRegistered);
     }
 }
 
 void UCodexWidget::SetFieldGuideComponent(
-    UA7FieldGuideComponent* NewComponent
-)
+    UA7FieldGuideComponent* NewComponent)
 {
     UnbindGuideEvents();
 
@@ -147,10 +190,64 @@ void UCodexWidget::SetFieldGuideComponent(
 
     BindGuideEvents();
 
-    // 화면 생성 전 전달받았다면 NativeConstruct에서 목록을 만든다.
     if (bScreenConstructed)
     {
+        PrepareFilterForEntry(SelectedEntryID);
         RebuildEntryList();
+    }
+}
+
+// Stage가 지정되지 않은 기존 테스트 항목은 숲속 길에 표시한다.
+EA7GuideStage UCodexWidget::GetDisplayStage(
+    EA7GuideStage EntryStage) const
+{
+    return EntryStage == EA7GuideStage::None
+        ? EA7GuideStage::StageA
+        : EntryStage;
+}
+
+// 선택한 스테이지와 종류에 해당하는 항목만 통과시킨다.
+bool UCodexWidget::MatchesCurrentFilter(
+    const FA7GuideEntry& Entry) const
+{
+    if (GetDisplayStage(Entry.Stage) != SelectedStage)
+    {
+        return false;
+    }
+
+    switch (SelectedCategory)
+    {
+    case ECodexCategoryFilter::All:
+        return true;
+
+    case ECodexCategoryFilter::Interactive:
+        return Entry.Category == EA7GuideCategory::Interactive;
+
+    case ECodexCategoryFilter::Collectible:
+        return Entry.Category == EA7GuideCategory::Collectible;
+
+    case ECodexCategoryFilter::Monster:
+        return Entry.Category == EA7GuideCategory::Monster;
+
+    default:
+        return false;
+    }
+}
+
+// 특정 항목을 선택해 열 때 해당 항목이 목록에 나타나도록 한다.
+void UCodexWidget::PrepareFilterForEntry(FName EntryID)
+{
+    if (!IsValid(FieldGuideComponent) || EntryID.IsNone())
+    {
+        return;
+    }
+
+    FA7GuideEntry EntryData;
+
+    if (FieldGuideComponent->GetGuideEntry(EntryID, EntryData))
+    {
+        SelectedStage = GetDisplayStage(EntryData.Stage);
+        SelectedCategory = ECodexCategoryFilter::All;
     }
 }
 
@@ -161,23 +258,31 @@ void UCodexWidget::RebuildEntryList()
         return;
     }
 
-    // 기존 슬롯의 클릭 연결부터 정리한다.
+    RefreshFilterButtons();
+
+    // 기존 슬롯의 클릭 이벤트부터 정리한다.
     for (const auto& Pair : EntrySlots)
     {
         if (IsValid(Pair.Value.Get()))
         {
             Pair.Value->OnEntryClicked.RemoveDynamic(
-                this,
-                &UCodexWidget::HandleEntryClicked
-            );
+                this, &UCodexWidget::HandleEntryClicked);
         }
     }
 
     UG_Entries->ClearChildren();
     EntrySlots.Empty();
 
+    if (SB_Entries)
+    {
+        SB_Entries->ScrollToStart();
+    }
+
     if (UI_CodexDetail)
     {
+        // 실제 플레이 스테이지가 아니라 UI에서 선택한 스테이지를 전달한다.
+        UI_CodexDetail->SetSelectedStage(SelectedStage);
+
         UI_CodexDetail->SetSelectedEntryTracking(false);
         UI_CodexDetail->SetVisibility(ESlateVisibility::Hidden);
     }
@@ -189,38 +294,33 @@ void UCodexWidget::RebuildEntryList()
         return;
     }
 
-    // 좌우 여백은 4, 위아래 여백은 0.
-    UG_Entries->SetSlotPadding(
-        FMargin(4.0f, 0.0f, 4.0f, 0.0f)
-    );
+    // 기존 슬롯 크기와 간격을 유지한다.
+    UG_Entries->SetSlotPadding(FMargin(4.0f, 0.0f, 4.0f, 0.0f));
 
     const int32 SafeColumnCount = FMath::Max(1, ColumnCount);
     int32 DisplayIndex = 0;
     FName FirstEntryID = NAME_None;
 
-    // 현재는 전체 항목을 DA에 입력한 순서대로 생성한다.
+    // 필터를 통과한 항목을 DA 배열 순서대로 배치한다.
     for (const FA7GuideEntry& Entry :
         FieldGuideComponent->GuideEntries)
     {
-        // ID가 없거나 중복된 항목은 생성하지 않는다.
         if (Entry.EntryID.IsNone() ||
-            EntrySlots.Contains(Entry.EntryID))
+            EntrySlots.Contains(Entry.EntryID) ||
+            !MatchesCurrentFilter(Entry))
         {
             continue;
         }
 
         UCodexEntrySlotWidget* EntryWidget =
             CreateWidget<UCodexEntrySlotWidget>(
-                GetOwningPlayer(),
-                EntrySlotClass
-            );
+                GetOwningPlayer(), EntrySlotClass);
 
         if (!EntryWidget)
         {
             continue;
         }
 
-        // 디자이너 미리보기 크기와 별도로 실제 슬롯 크기를 지정한다.
         USizeBox* SizeBox = NewObject<USizeBox>(this);
         SizeBox->SetWidthOverride(125.0f);
         SizeBox->SetHeightOverride(150.0f);
@@ -230,8 +330,7 @@ void UCodexWidget::RebuildEntryList()
             UG_Entries->AddChildToUniformGrid(
                 SizeBox,
                 DisplayIndex / SafeColumnCount,
-                DisplayIndex % SafeColumnCount
-            );
+                DisplayIndex % SafeColumnCount);
 
         if (GridSlot)
         {
@@ -239,18 +338,14 @@ void UCodexWidget::RebuildEntryList()
             GridSlot->SetVerticalAlignment(VAlign_Top);
         }
 
-        // 항목별 발견 후 아이콘은 DA에서 전달한다.
         EntryWidget->SetupEntry(
             Entry.EntryID,
             Entry.Category,
             Entry.CollectedIcon.Get(),
-            Entry.CollectedSelectedIcon.Get()
-        );
+            Entry.CollectedSelectedIcon.Get());
 
         EntryWidget->OnEntryClicked.AddUniqueDynamic(
-            this,
-            &UCodexWidget::HandleEntryClicked
-        );
+            this, &UCodexWidget::HandleEntryClicked);
 
         EntrySlots.Add(Entry.EntryID, EntryWidget);
 
@@ -262,13 +357,190 @@ void UCodexWidget::RebuildEntryList()
         ++DisplayIndex;
     }
 
-    // 기존 선택이 유효하면 유지하고, 없으면 첫 항목을 선택한다.
+    // 이전 선택이 필터에 가려졌으면 새 목록의 첫 항목을 선택한다.
+    // 목록이 비었다면 NAME_None이 되어 상세 화면을 숨긴다.
     if (!EntrySlots.Contains(SelectedEntryID))
     {
         SelectedEntryID = FirstEntryID;
     }
 
     RefreshEntry();
+}
+
+void UCodexWidget::ChangeStage(EA7GuideStage NewStage)
+{
+    if (SelectedStage == NewStage)
+    {
+        return;
+    }
+
+    SelectedStage = NewStage;
+
+    // 종류 필터와 실제 추적 상태는 유지한다.
+    RebuildEntryList();
+}
+
+void UCodexWidget::ChangeCategory(
+    ECodexCategoryFilter NewCategory)
+{
+    if (SelectedCategory == NewCategory)
+    {
+        return;
+    }
+
+    SelectedCategory = NewCategory;
+    RebuildEntryList();
+}
+
+void UCodexWidget::HandleStageAClicked()
+{
+    ChangeStage(EA7GuideStage::StageA);
+}
+
+void UCodexWidget::HandleStageBClicked()
+{
+    ChangeStage(EA7GuideStage::StageB);
+}
+
+void UCodexWidget::HandleCategoryAllClicked()
+{
+    ChangeCategory(ECodexCategoryFilter::All);
+}
+
+void UCodexWidget::HandleCategoryObjectClicked()
+{
+    ChangeCategory(ECodexCategoryFilter::Interactive);
+}
+
+void UCodexWidget::HandleCategoryCollectibleClicked()
+{
+    ChangeCategory(ECodexCategoryFilter::Collectible);
+}
+
+void UCodexWidget::HandleCategoryMonsterClicked()
+{
+    ChangeCategory(ECodexCategoryFilter::Monster);
+}
+
+// 선택 상태에 맞춰 버튼 이미지를 교체한다.
+// 선택 여부에 따른 투명도·색상 변화는 사용하지 않는다.
+void UCodexWidget::RefreshFilterButtons()
+{
+    const auto ApplyButtonImage =
+        [](UButton* Button,
+            bool bSelected,
+            UTexture2D* NormalTexture,
+            UTexture2D* SelectedTexture)
+    {
+        if (!Button)
+        {
+            return;
+        }
+
+        // 이전 코드에서 적용한 반투명 상태를 해제한다.
+        Button->SetRenderOpacity(1.0f);
+        Button->SetBackgroundColor(FLinearColor::White);
+        Button->SetColorAndOpacity(FLinearColor::White);
+
+        UTexture2D* DesiredTexture = bSelected
+            ? SelectedTexture
+            : NormalTexture;
+
+        // 이미지가 지정되지 않았다면 기존 버튼 스타일을 유지한다.
+        if (!IsValid(DesiredTexture))
+        {
+            return;
+        }
+
+        // 기존 버튼의 여백과 사운드 등은 유지한다.
+        FButtonStyle ButtonStyle = Button->GetStyle();
+
+        const auto UpdateBrush =
+            [DesiredTexture](FSlateBrush& Brush)
+        {
+            Brush.SetResourceObject(DesiredTexture);
+            Brush.DrawAs = ESlateBrushDrawType::Image;
+
+            // 원본 이미지 색상을 그대로 사용한다.
+            Brush.TintColor =
+                FSlateColor(FLinearColor::White);
+        };
+
+        // 마우스를 올리거나 누를 때도 현재 선택 이미지를 유지한다.
+        UpdateBrush(ButtonStyle.Normal);
+        UpdateBrush(ButtonStyle.Hovered);
+        UpdateBrush(ButtonStyle.Pressed);
+        UpdateBrush(ButtonStyle.Disabled);
+
+        Button->SetStyle(ButtonStyle);
+    };
+
+    // 스테이지 선택 이미지.
+    ApplyButtonImage(
+        BTN_StageA.Get(),
+        SelectedStage == EA7GuideStage::StageA,
+        StageANormalTexture.Get(),
+        StageASelectedTexture.Get()
+    );
+
+    ApplyButtonImage(
+        BTN_StageB.Get(),
+        SelectedStage == EA7GuideStage::StageB,
+        StageBNormalTexture.Get(),
+        StageBSelectedTexture.Get()
+    );
+
+    // 전체 카테고리 선택 이미지.
+    ApplyButtonImage(
+        BTN_CategoryAll.Get(),
+        SelectedCategory == ECodexCategoryFilter::All,
+        AllNormalTexture.Get(),
+        AllSelectedTexture.Get()
+    );
+
+    // 오브젝트 카테고리 선택 이미지.
+    ApplyButtonImage(
+        BTN_CategoryObject.Get(),
+        SelectedCategory == ECodexCategoryFilter::Interactive,
+        ObjectNormalTexture.Get(),
+        ObjectSelectedTexture.Get()
+    );
+
+    // 수집품 카테고리 선택 이미지.
+    ApplyButtonImage(
+        BTN_CategoryCollectible.Get(),
+        SelectedCategory == ECodexCategoryFilter::Collectible,
+        CollectibleNormalTexture.Get(),
+        CollectibleSelectedTexture.Get()
+    );
+
+    // 몬스터 카테고리 선택 이미지.
+    ApplyButtonImage(
+        BTN_CategoryMonster.Get(),
+        SelectedCategory == ECodexCategoryFilter::Monster,
+        MonsterNormalTexture.Get(),
+        MonsterSelectedTexture.Get()
+    );
+}
+// 선택된 항목이 스크롤 영역 안에 보이도록 이동한다.
+void UCodexWidget::ScrollToSelectedEntry()
+{
+    if (!SB_Entries)
+    {
+        return;
+    }
+
+    const TObjectPtr<UCodexEntrySlotWidget>* EntrySlotPtr =
+        EntrySlots.Find(SelectedEntryID);
+
+    if (EntrySlotPtr && IsValid(EntrySlotPtr->Get()))
+    {
+        // 레이아웃이 계산된 뒤 대상 슬롯이 보이도록 이동한다.
+        SB_Entries->ScrollWidgetIntoView(
+            EntrySlotPtr->Get(),
+            false
+        );
+    }
 }
 
 void UCodexWidget::HandleEntryClicked(FName EntryID)
@@ -280,7 +552,7 @@ void UCodexWidget::HandleEntryClicked(FName EntryID)
 
     SelectedEntryID = EntryID;
 
-    // 선택 변경은 기존 추적 대상을 중지하지 않는다.
+    // 선택만 변경하고 추적 대상은 유지한다.
     RefreshEntry();
 }
 
@@ -301,8 +573,7 @@ void UCodexWidget::RefreshEntry()
         return;
     }
 
-    // 기존 방향계와 같은 플레이어의 탐사 컴포넌트를 읽는다.
-    // 여기서는 새로운 추적을 시작하거나 중지하지 않는다.
+    // 방향계와 동일한 탐사 컴포넌트에서 추적 상태를 읽는다.
     UA7ExplorationComponent* Exploration = nullptr;
 
     if (APawn* Pawn = GetOwningPlayerPawn())
@@ -316,7 +587,6 @@ void UCodexWidget::RefreshEntry()
         ? Exploration->GetCurrentTargetID()
         : NAME_None;
 
-    // 목록의 발견 여부·선택 여부·추적 여부를 갱신한다.
     for (const auto& Pair : EntrySlots)
     {
         if (!IsValid(Pair.Value.Get()))
@@ -324,20 +594,13 @@ void UCodexWidget::RefreshEntry()
             continue;
         }
 
-        const bool bCollected =
-            FieldGuideComponent->IsEntryRegistered(Pair.Key);
-
         Pair.Value->SetEntryState(
-            bCollected,
+            FieldGuideComponent->IsEntryRegistered(Pair.Key),
             Pair.Key == SelectedEntryID,
-            !TrackingID.IsNone() && Pair.Key == TrackingID
-        );
+            !TrackingID.IsNone() && Pair.Key == TrackingID);
     }
 
-
-    // 목록 아이콘 상태를 갱신한 뒤 거리도 반영한다.
     RefreshEntryDistances();
-
 
     if (!UI_CodexDetail)
     {
@@ -346,9 +609,10 @@ void UCodexWidget::RefreshEntry()
 
     FA7GuideEntry EntryData;
 
-    if (!FieldGuideComponent->GetGuideEntry(
-        SelectedEntryID,
-        EntryData))
+    // 현재 목록에 선택 항목이 없으면 상세 화면을 숨긴다.
+    if (!EntrySlots.Contains(SelectedEntryID) ||
+        !FieldGuideComponent->GetGuideEntry(
+            SelectedEntryID, EntryData))
     {
         UI_CodexDetail->SetSelectedEntryTracking(false);
         UI_CodexDetail->SetVisibility(ESlateVisibility::Hidden);
@@ -358,15 +622,10 @@ void UCodexWidget::RefreshEntry()
     const bool bCollected =
         FieldGuideComponent->IsEntryRegistered(SelectedEntryID);
 
-    // 상세 위젯 자체는 클릭을 막지 않고 내부 버튼은 입력받게 한다.
     UI_CodexDetail->SetVisibility(
-        ESlateVisibility::SelfHitTestInvisible
-    );
+        ESlateVisibility::SelfHitTestInvisible);
 
-    UI_CodexDetail->SetEntryContent(
-        EntryData,
-        bCollected
-    );
+    UI_CodexDetail->SetEntryContent(EntryData, bCollected);
 
     const bool bSelectedTracking =
         EntryData.Category == EA7GuideCategory::Interactive &&
@@ -374,9 +633,7 @@ void UCodexWidget::RefreshEntry()
         !TrackingID.IsNone() &&
         SelectedEntryID == TrackingID;
 
-    UI_CodexDetail->SetSelectedEntryTracking(
-        bSelectedTracking
-    );
+    UI_CodexDetail->SetSelectedEntryTracking(bSelectedTracking);
 }
 
 void UCodexWidget::HandleGuideEntryRegistered(FName EntryID)
@@ -390,7 +647,6 @@ void UCodexWidget::HandleGuideEntryRegistered(FName EntryID)
             Exploration->IsExploring() &&
             Exploration->GetCurrentTargetID() == EntryID)
         {
-            // 추적 대상이 등록되면 즉시 추적을 종료한다.
             Exploration->StopExploration();
         }
     }
@@ -398,16 +654,13 @@ void UCodexWidget::HandleGuideEntryRegistered(FName EntryID)
     RefreshEntry();
 }
 
-// 도감이 열린 상태에서 C를 다시 누르면 닫는다.
-// 자식 버튼에 포커스가 있어도 먼저 입력을 확인한다.
+// C 키를 다시 누르면 도감을 닫는다.
 FReply UCodexWidget::NativeOnPreviewKeyDown(
     const FGeometry& InGeometry,
-    const FKeyEvent& InKeyEvent
-)
+    const FKeyEvent& InKeyEvent)
 {
     if (InKeyEvent.GetKey() == EKeys::C)
     {
-        // 열기 키를 누른 채 유지할 때 발생하는 반복 입력은 무시한다.
         if (!InKeyEvent.IsRepeat())
         {
             RequestClose();
@@ -417,12 +670,10 @@ FReply UCodexWidget::NativeOnPreviewKeyDown(
     }
 
     return Super::NativeOnPreviewKeyDown(
-        InGeometry,
-        InKeyEvent
-    );
+        InGeometry, InKeyEvent);
 }
 
-// 선택한 오브젝트의 추적을 시작하거나 중지한다.
+// 추적 시작에 성공하면 닫고, 추적 중지는 화면을 유지한다.
 void UCodexWidget::HandleGuideRequested()
 {
     if (!IsValid(FieldGuideComponent))
@@ -433,13 +684,11 @@ void UCodexWidget::HandleGuideRequested()
     FA7GuideEntry EntryData;
 
     if (!FieldGuideComponent->GetGuideEntry(
-        SelectedEntryID,
-        EntryData))
+        SelectedEntryID, EntryData))
     {
         return;
     }
 
-    // 미발견 오브젝트만 추적할 수 있다.
     if (EntryData.Category != EA7GuideCategory::Interactive ||
         FieldGuideComponent->IsEntryRegistered(SelectedEntryID))
     {
@@ -454,7 +703,6 @@ void UCodexWidget::HandleGuideRequested()
         return;
     }
 
-    // 방향계와 동일한 탐사 컴포넌트를 사용한다.
     UA7ExplorationComponent* Exploration =
         Pawn->FindComponentByClass<UA7ExplorationComponent>();
 
@@ -480,7 +728,6 @@ void UCodexWidget::HandleGuideRequested()
 
     if (bAlreadyTrackingSelected)
     {
-        // 추적 중지는 화면을 닫지 않고 버튼 상태만 갱신한다.
         Exploration->StopExploration();
         RefreshEntry();
         return;
@@ -489,7 +736,6 @@ void UCodexWidget::HandleGuideRequested()
     const bool bStarted =
         Exploration->StartExplorationByID(SelectedEntryID);
 
-    // 실제 탐사 상태까지 확인한 경우에만 화면을 닫는다.
     const bool bTrackingStarted =
         bStarted &&
         Exploration->IsExploring() &&
@@ -499,7 +745,6 @@ void UCodexWidget::HandleGuideRequested()
 
     if (bTrackingStarted)
     {
-        // 기존 BP가 화면 제거, 게임 입력 복귀, 커서 숨김을 처리한다.
         RequestClose();
     }
     else
@@ -508,19 +753,16 @@ void UCodexWidget::HandleGuideRequested()
             LogTemp,
             Warning,
             TEXT("[Codex] Unable to track entry: %s"),
-            *SelectedEntryID.ToString()
-        );
+            *SelectedEntryID.ToString());
     }
 }
 
-// 현재 레벨의 조사 가능한 오브젝트까지 거리를 계산한다.
-// 같은 Entry ID가 여러 개면 가장 가까운 대상의 거리를 사용한다.
+// 현재 레벨의 미발견 오브젝트까지 직선거리를 계산한다.
 void UCodexWidget::RefreshEntryDistances()
 {
     UWorld* World = GetWorld();
     APawn* Pawn = GetOwningPlayerPawn();
 
-    // 계산할 수 없는 상태에서는 이전 거리 대신 -m을 전달한다.
     if (!World || !IsValid(Pawn) || !IsValid(FieldGuideComponent))
     {
         for (const auto& Pair : EntrySlots)
@@ -530,12 +772,10 @@ void UCodexWidget::RefreshEntryDistances()
                 Pair.Value->SetEntryDistance(false, -1.0f);
             }
         }
-
         return;
     }
 
-    // 현재 게임의 실제 스테이지를 확인한다.
-    // UI에서 선택한 스테이지와는 별개의 값이다.
+    // 목록에서 선택한 스테이지가 아닌 실제 플레이 스테이지.
     EA7GuideStage CurrentGuideStage = EA7GuideStage::None;
 
     const AA7GameMode* GameMode =
@@ -558,7 +798,6 @@ void UCodexWidget::RefreshEntryDistances()
         }
     }
 
-    // 각 항목이 현재 레벨에서 거리 계산 가능한지 기록한다.
     TMap<FName, bool> SameStageByID;
     TSet<FName> SearchEntryIDs;
 
@@ -566,15 +805,12 @@ void UCodexWidget::RefreshEntryDistances()
     {
         FA7GuideEntry EntryData;
 
-        if (!FieldGuideComponent->GetGuideEntry(
-            Pair.Key,
-            EntryData))
+        if (!FieldGuideComponent->GetGuideEntry(Pair.Key, EntryData))
         {
             continue;
         }
 
-        // Stage가 None인 항목은 테스트용으로 현재 월드에서 검색한다.
-        // Stage A/B가 지정된 항목은 실제 현재 스테이지와 같아야 한다.
+        // None은 기존 테스트 동작대로 현재 월드에서 검색한다.
         const bool bSameStage =
             EntryData.Stage == EA7GuideStage::None ||
             (
@@ -594,8 +830,6 @@ void UCodexWidget::RefreshEntryDistances()
         }
     }
 
-    // ID별 가장 가까운 거리의 제곱을 저장한다.
-    // 최종 표시할 때만 제곱근과 m 변환을 수행한다.
     TMap<FName, float> NearestDistanceSquaredByID;
     const FVector PlayerLocation = Pawn->GetActorLocation();
 
@@ -612,11 +846,8 @@ void UCodexWidget::RefreshEntryDistances()
                 continue;
             }
 
-            // 방향계와 동일하게 플레이어와 대상의 직선거리를 사용한다.
             const float DistanceSquared = FVector::DistSquared(
-                PlayerLocation,
-                Candidate->GetActorLocation()
-            );
+                PlayerLocation, Candidate->GetActorLocation());
 
             if (!FMath::IsFinite(DistanceSquared))
             {
@@ -629,9 +860,7 @@ void UCodexWidget::RefreshEntryDistances()
             if (!ExistingDistance)
             {
                 NearestDistanceSquaredByID.Add(
-                    Candidate->EntryID,
-                    DistanceSquared
-                );
+                    Candidate->EntryID, DistanceSquared);
             }
             else if (DistanceSquared < *ExistingDistance)
             {
@@ -640,7 +869,6 @@ void UCodexWidget::RefreshEntryDistances()
         }
     }
 
-    // 계산한 거리를 각 슬롯에 전달한다.
     for (const auto& Pair : EntrySlots)
     {
         if (!IsValid(Pair.Value.Get()))
@@ -660,25 +888,19 @@ void UCodexWidget::RefreshEntryDistances()
 
             if (DistanceSquared)
             {
-                // 언리얼 기본 거리 단위 cm를 m로 변환한다.
                 DistanceMeters =
                     FMath::Sqrt(*DistanceSquared) / 100.0f;
             }
         }
 
-        // 대상 없음 또는 다른 스테이지이면 슬롯에서 -m을 표시한다.
-        // 발견 완료·수집품·몬스터는 기존 슬롯 코드가 거리를 숨긴다.
-        Pair.Value->SetEntryDistance(
-            bSameStage,
-            DistanceMeters
-        );
+        // 다른 스테이지·대상 없음은 -m.
+        // 발견 완료·수집품·몬스터는 슬롯에서 거리를 숨긴다.
+        Pair.Value->SetEntryDistance(bSameStage, DistanceMeters);
     }
 }
 
-// 키보드와 버튼의 닫기 요청을 한곳에서 처리한다.
 void UCodexWidget::RequestClose()
 {
-    // 닫기 요청이 중복 실행되지 않도록 한다.
     if (!bScreenConstructed || bCloseRequested)
     {
         return;
@@ -686,24 +908,33 @@ void UCodexWidget::RequestClose()
 
     bCloseRequested = true;
 
-    // 기존 BP에서 화면 제거와 게임 입력 복귀를 처리한다.
+    // BP의 기존 화면 제거·게임 입력 복귀 흐름을 사용한다.
     OnCloseRequested.Broadcast();
 }
 
-// 자동 열기에서 선택할 항목을 전달받는다.
 void UCodexWidget::SelectEntryForOpen(FName EntryID)
 {
     if (!bScreenConstructed)
     {
-        // Add to Viewport 전에 호출하면 화면 구성 시 사용한다.
         PendingOpenEntryID = EntryID;
         return;
     }
 
-    // 이미 도감이 열려 있다면 해당 항목으로 선택만 변경한다.
-    if (!EntryID.IsNone() && EntrySlots.Contains(EntryID))
+    if (!IsValid(FieldGuideComponent) || EntryID.IsNone())
     {
-        SelectedEntryID = EntryID;
-        RefreshEntry();
+        return;
     }
+
+    FA7GuideEntry EntryData;
+
+    if (!FieldGuideComponent->GetGuideEntry(EntryID, EntryData))
+    {
+        return;
+    }
+
+    // 이미 열려 있어도 필터 밖의 항목으로 이동할 수 있게 한다.
+    SelectedEntryID = EntryID;
+    PrepareFilterForEntry(EntryID);
+    RebuildEntryList();
+    ScrollToSelectedEntry();
 }
