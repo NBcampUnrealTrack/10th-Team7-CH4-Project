@@ -46,30 +46,46 @@ bool UA7FieldGuideComponent::RegisterEntry(FName EntryID)
     // 도감 등록
     RegisteredEntries.Add(EntryID);
 
-    // 몬스터는 도감 등록 및 처치 횟수만 기록한다.
-    // 조사 오브젝트와 수집품만 스탯 보너스를 지급한다.
-    if (FoundEntry->Category != EA7GuideCategory::Monster)
+    // 현재 등록된 도감 항목들의 스탯 보너스 합계를 계산한다.
+   // 몬스터는 보너스 계산에서 제외한다.
+    if (AActor* Owner = GetOwner())
     {
-        if (AActor* Owner = GetOwner())
+        if (UStatComponent* Stat =
+            Owner->FindComponentByClass<UStatComponent>())
         {
-            if (UStatComponent* Stat =
-                Owner->FindComponentByClass<UStatComponent>())
-            {
-                const float Amount =
-                    FMath::Max(FoundEntry->BonusStatAmount, 0.0f);
+            float TotalMaxHP = 0.0f;
+            float TotalAttack = 0.0f;
+            float TotalDefense = 0.0f;
 
-                switch (FoundEntry->BonusStatType)
+            for (const FA7GuideEntry& Entry : GuideEntries)
+            {
+                // 등록되지 않은 항목은 제외
+                if (!RegisteredEntries.Contains(Entry.EntryID))
+                {
+                    continue;
+                }
+
+                // 몬스터는 보너스 지급 대상이 아님
+                if (Entry.Category == EA7GuideCategory::Monster)
+                {
+                    continue;
+                }
+
+                const float Amount =
+                    FMath::Max(Entry.BonusStatAmount, 0.0f);
+
+                switch (Entry.BonusStatType)
                 {
                 case ECodexBonusStatType::Health:
-                    Stat->AddExtraBonus(Amount, 0.0f, 0.0f);
+                    TotalMaxHP += Amount;
                     break;
 
                 case ECodexBonusStatType::Attack:
-                    Stat->AddExtraBonus(0.0f, Amount, 0.0f);
+                    TotalAttack += Amount;
                     break;
 
                 case ECodexBonusStatType::Defense:
-                    Stat->AddExtraBonus(0.0f, 0.0f, Amount);
+                    TotalDefense += Amount;
                     break;
 
                 case ECodexBonusStatType::None:
@@ -77,6 +93,22 @@ bool UA7FieldGuideComponent::RegisterEntry(FName EntryID)
                     break;
                 }
             }
+
+            // 기존 도감 보너스를 누적하지 않고 합계로 교체
+            Stat->SetFieldGuideBonuses(
+                TotalMaxHP,
+                TotalAttack,
+                TotalDefense
+            );
+
+            UE_LOG(
+                LogTemp,
+                Log,
+                TEXT("[FieldGuide] Bonuses HP=%.1f ATK=%.1f DEF=%.1f"),
+                TotalMaxHP,
+                TotalAttack,
+                TotalDefense
+            );
         }
     }
 

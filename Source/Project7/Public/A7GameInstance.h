@@ -346,13 +346,6 @@ public:
     bool RestoreSavedGuideStatBonuses();
 
 private:
-    // 도감 보너스를 추적하고 있는 플레이어
-    // 플레이어가 파괴되어도 GameInstance가 강제로 유지하지 않음
-    TWeakObjectPtr<APawn> GuideBonusTrackedPawn;
-
-    // 현재 추적 중인 플레이어에게 이미 지급된 도감 ID
-    TSet<FName> GuideBonusAppliedEntryIDs;
-
     // 저장 슬롯 이름
     FString SaveSlotName = TEXT("Project7_ContinueTest");
 

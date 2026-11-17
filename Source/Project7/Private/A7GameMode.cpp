@@ -9,6 +9,8 @@
 #include "GameFramework/Pawn.h"
 #include "TimerManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "A7FieldGuideComponent.h"
+#include "StatComponent.h"
 
 AA7GameMode::AA7GameMode()
 {
@@ -634,6 +636,25 @@ void AA7GameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewP
     // 언리얼 기본 플레이어 시작 처리
     Super::HandleStartingNewPlayer_Implementation(NewPlayer);
 
+    // 플레이어 생성 후 도감 데이터 복원 시작
+    FieldGuideRestoreAttemptCount = 0;
+    FieldGuideRestoredPawn.Reset();
+
+    GetWorldTimerManager().ClearTimer(
+        FieldGuideRestoreTimerHandle
+    );
+
+    GetWorldTimerManager().SetTimer(
+        FieldGuideRestoreTimerHandle,
+        this,
+        &AA7GameMode::TryRestoreFieldGuide,
+        0.1f,
+        true
+    );
+
+    // 타이머를 기다리지 않고 즉시 한 번 시도
+    TryRestoreFieldGuide();
+
     UA7GameInstance* Instance = GetA7GameInstance();
 
     if (!Instance)
@@ -1206,6 +1227,88 @@ void AA7GameMode::TryAutoSaveAtSanctuary()
         return;
     }
 
+    // 성소 자동 저장 전에 도감 보너스 복원 상태 확인
+    APawn* PlayerPawn = PC->GetPawn();
+
+    UA7FieldGuideComponent* FieldGuide =
+        PlayerPawn->FindComponentByClass<UA7FieldGuideComponent>();
+
+    UStatComponent* Stats =
+        PlayerPawn->FindComponentByClass<UStatComponent>();
+
+    if (!IsValid(FieldGuide) || !IsValid(Stats))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 GuideBonus] Sanctuary AutoSave Waiting: Component Missing")
+        );
+
+        return;
+    }
+
+    // 저장된 도감 목록을 현재 플레이어에게 복원
+    A7GI->ApplyFieldGuideData(FieldGuide);
+
+    // 적용된 도감 목록을 기준으로 보너스가 일치하는지 확인
+    float ExpectedHP = 0.0f;
+    float ExpectedAttack = 0.0f;
+    float ExpectedDefense = 0.0f;
+
+    for (const FName& EntryID : A7GI->SavedGuideEntries)
+    {
+        FA7GuideEntry Entry;
+
+        if (!FieldGuide->GetGuideEntry(EntryID, Entry) ||
+            Entry.Category == EA7GuideCategory::Monster)
+        {
+            continue;
+        }
+
+        const float Amount =
+            FMath::Max(Entry.BonusStatAmount, 0.0f);
+
+        switch (Entry.BonusStatType)
+        {
+        case ECodexBonusStatType::Health:
+            ExpectedHP += Amount;
+            break;
+
+        case ECodexBonusStatType::Attack:
+            ExpectedAttack += Amount;
+            break;
+
+        case ECodexBonusStatType::Defense:
+            ExpectedDefense += Amount;
+            break;
+
+        default:
+            break;
+        }
+    }
+
+    if (!FMath::IsNearlyEqual(
+        Stats->GetFieldGuideBonusMaxHP(), ExpectedHP) ||
+        !FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusAttack(), ExpectedAttack) ||
+        !FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusDefense(), ExpectedDefense))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 GuideBonus] Sanctuary AutoSave Waiting: Bonus Mismatch")
+        );
+
+        return;
+    }
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[A7 GuideBonus] Sanctuary Bonus Verified")
+    );
+
     // 성소 위치 저장
     const bool bSaveSuccess = A7GI->SaveGameData();
 
@@ -1246,5 +1349,116 @@ void AA7GameMode::TryAutoSaveAtSanctuary()
         LogTemp,
         Warning,
         TEXT("[A7] Sanctuary Auto Save Completed")
+    );
+}
+
+void AA7GameMode::TryRestoreFieldGuide()
+{
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!IsValid(Instance))
+    {
+        return;
+    }
+
+    ++FieldGuideRestoreAttemptCount;
+
+    if (FieldGuideRestoreAttemptCount >
+        MaxFieldGuideRestoreAttempts)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Guide] Restore Timed Out")
+        );
+
+        GetWorldTimerManager().ClearTimer(
+            FieldGuideRestoreTimerHandle
+        );
+
+        return;
+    }
+
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return;
+    }
+
+    APawn* PlayerPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(PlayerPawn))
+    {
+        return;
+    }
+
+    // 같은 Pawn에 반복해서 도감 데이터를 복원하지 않는다.
+    if (FieldGuideRestoredPawn.Get() == PlayerPawn)
+    {
+        GetWorldTimerManager().ClearTimer(
+            FieldGuideRestoreTimerHandle
+        );
+
+        return;
+    }
+
+    UA7FieldGuideComponent* FieldGuide =
+        PlayerPawn->FindComponentByClass<
+        UA7FieldGuideComponent>();
+
+    UStatComponent* Stats =
+        PlayerPawn->FindComponentByClass<
+        UStatComponent>();
+
+    if (!IsValid(FieldGuide) || !IsValid(Stats))
+    {
+        return;
+    }
+
+    // 도감 데이터가 준비되었는지 확인한다.
+    // 저장된 ID가 있다면 최소한 하나는 조회 가능해야 한다.
+    if (Instance->SavedGuideEntries.Num() > 0)
+    {
+        bool bHasKnownEntry = false;
+
+        for (const FName& EntryID :
+            Instance->SavedGuideEntries)
+        {
+            FA7GuideEntry Entry;
+
+            if (FieldGuide->GetGuideEntry(EntryID, Entry))
+            {
+                bHasKnownEntry = true;
+                break;
+            }
+        }
+
+        if (!bHasKnownEntry)
+        {
+            return;
+        }
+    }
+
+    // 기존 등록 목록 및 몬스터 처치 기록 복원
+    Instance->ApplyFieldGuideData(FieldGuide);
+
+    // 도감 스탯 보너스 복원
+    if (!Instance->RestoreSavedGuideStatBonuses())
+    {
+        return;
+    }
+
+    FieldGuideRestoredPawn = PlayerPawn;
+
+    GetWorldTimerManager().ClearTimer(
+        FieldGuideRestoreTimerHandle
+    );
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Guide] Restore Completed")
     );
 }
