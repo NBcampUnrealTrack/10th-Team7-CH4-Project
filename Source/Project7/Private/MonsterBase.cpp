@@ -4,6 +4,10 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HealthComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Navigation/NavLinkProxy.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
 
 AMonsterBase::AMonsterBase()
 {
@@ -38,9 +42,15 @@ void AMonsterBase::HandleDeath(AController* Killer)
 
 void AMonsterBase::Die()
 {
+	// 진행 중이던 공격/점프 정리
+	bIsAttacking = false;
+	GetWorldTimerManager().ClearTimer(LinkJumpTimeoutHandle);
+	PendingJumpLink.Reset();
+	StopAnimMontage();
+
 	if (AAIController* AICon = Cast<AAIController>(GetController()))
 	{
-		AICon->StopMovement(); // 죽었을때 못 움직익이게 하는 코드.
+		AICon->StopMovement(); // 죽었을때 못 움직이게 하는 코드.
 	}
 
 	GetCharacterMovement()->DisableMovement();
@@ -56,4 +66,49 @@ void AMonsterBase::SetRunning() { SetMoveSpeed(RunSpeed); }
 void AMonsterBase::SetMoveSpeed(float NewSpeed)
 {
 	GetCharacterMovement()->MaxWalkSpeed = NewSpeed;
+}
+
+void AMonsterBase::StartLinkJump(ANavLinkProxy* Link, const FVector& Destination, float ArcParam)
+{
+	if (IsDead())
+	{
+		return;
+	}
+
+	const FVector Start = GetActorLocation();
+	// Destination 은 바닥 위치이므로 캡슐 중심 높이만큼 올려줌
+	const FVector End = Destination + FVector(0.f, 0.f, GetSimpleCollisionHalfHeight());
+	const float GravityZ = GetWorld()->GetGravityZ() * GetCharacterMovement()->GravityScale;
+
+	FVector LaunchVelocity;
+	if (UGameplayStatics::SuggestProjectileVelocity_CustomArc(this, LaunchVelocity, Start, End, GravityZ, ArcParam))
+	{
+		PendingJumpLink = Link;
+		LaunchCharacter(LaunchVelocity, true, true);
+
+		// 착지 이벤트가 오지 않는 경우를 대비한 안전장치
+		GetWorldTimerManager().SetTimer(LinkJumpTimeoutHandle, this, &AMonsterBase::FinishLinkJump, 4.f, false);
+	}
+	else if (Link)
+	{
+		// 점프 궤적을 못 구하면 경로 이동만 재개
+		Link->ResumePathFollowing(this);
+	}
+}
+
+void AMonsterBase::Landed(const FHitResult& Hit)
+{
+	Super::Landed(Hit);
+	FinishLinkJump();
+}
+
+void AMonsterBase::FinishLinkJump()
+{
+	GetWorldTimerManager().ClearTimer(LinkJumpTimeoutHandle);
+
+	if (ANavLinkProxy* Link = PendingJumpLink.Get())
+	{
+		PendingJumpLink.Reset();
+		Link->ResumePathFollowing(this);
+	}
 }
