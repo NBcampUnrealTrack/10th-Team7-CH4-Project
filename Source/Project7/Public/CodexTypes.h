@@ -8,8 +8,8 @@
 UENUM(BlueprintType)
 enum class ECodexBonusStatType : uint8
 {
-    None    UMETA(DisplayName = "없음"),
-    Health  UMETA(DisplayName = "체력"),
-    Attack  UMETA(DisplayName = "공격력"),
-    Defense UMETA(DisplayName = "방어력")
+    None    UMETA(DisplayName = "None"),
+    Health  UMETA(DisplayName = "Health"),
+    Attack  UMETA(DisplayName = "Attack"),
+    Defense UMETA(DisplayName = "Defense")
 };
