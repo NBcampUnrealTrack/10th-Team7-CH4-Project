@@ -97,6 +97,13 @@ struct FA7GuideEntry
     UPROPERTY(EditAnywhere, BlueprintReadWrite,
         Category = "Field Guide|Bonus")
     ECodexBonusStatType BonusStatType = ECodexBonusStatType::None;
+
+    // 이 도감 오브젝트를 최초 등록했을 때 증가하는 능력치 수치
+    // BonusStatType으로 선택한 스탯 한 종류에만 적용한다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite,
+        Category = "Field Guide|Bonus",
+        meta = (ClampMin = "0.0"))
+    float BonusStatAmount = 0.0f;
 };
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))

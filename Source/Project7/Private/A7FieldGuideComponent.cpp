@@ -4,6 +4,8 @@
 #include "A7GameMode.h"
 #include "A7GameInstance.h"
 #include "FieldGuideData.h"
+#include "StatComponent.h"
+#include "GameFramework/Actor.h"
 
 UA7FieldGuideComponent::UA7FieldGuideComponent()
 {
@@ -43,6 +45,40 @@ bool UA7FieldGuideComponent::RegisterEntry(FName EntryID)
 
     // 도감 등록
     RegisteredEntries.Add(EntryID);
+
+    // 몬스터는 도감 등록 및 처치 횟수만 기록한다.
+    // 조사 오브젝트와 수집품만 스탯 보너스를 지급한다.
+    if (FoundEntry->Category != EA7GuideCategory::Monster)
+    {
+        if (AActor* Owner = GetOwner())
+        {
+            if (UStatComponent* Stat =
+                Owner->FindComponentByClass<UStatComponent>())
+            {
+                const float Amount =
+                    FMath::Max(FoundEntry->BonusStatAmount, 0.0f);
+
+                switch (FoundEntry->BonusStatType)
+                {
+                case ECodexBonusStatType::Health:
+                    Stat->AddExtraBonus(Amount, 0.0f, 0.0f);
+                    break;
+
+                case ECodexBonusStatType::Attack:
+                    Stat->AddExtraBonus(0.0f, Amount, 0.0f);
+                    break;
+
+                case ECodexBonusStatType::Defense:
+                    Stat->AddExtraBonus(0.0f, 0.0f, Amount);
+                    break;
+
+                case ECodexBonusStatType::None:
+                default:
+                    break;
+                }
+            }
+        }
+    }
 
     // GameInstance에도 등록 기록 보관
     if (UWorld* World = GetWorld())
