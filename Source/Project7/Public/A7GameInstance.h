@@ -331,7 +331,27 @@ public:
     EA7PotionRestoreReason PotionRestoreReason =
         EA7PotionRestoreReason::None;
 
+    // 저장된 도감 ID를 기준으로 스탯 보너스 합계를 계산한다.
+    // 실제 스탯을 변경하지 않고 계산 결과만 반환한다.
+    bool CalculateSavedGuideStatBonuses(
+        const class UA7FieldGuideComponent* FieldGuide,
+        float& OutBonusMaxHP,
+        float& OutBonusAttack,
+        float& OutBonusDefense
+    ) const;
+
+    // 새로 생성된 플레이어에게 저장된 도감 보너스 복원
+    // 성공 또는 이미 복원 완료: true
+    // 필요한 컴포넌트가 없거나 안전하게 적용할 수 없으면 false
+    bool RestoreSavedGuideStatBonuses();
+
 private:
+    // 도감 보너스를 추적하고 있는 플레이어
+    // 플레이어가 파괴되어도 GameInstance가 강제로 유지하지 않음
+    TWeakObjectPtr<APawn> GuideBonusTrackedPawn;
+
+    // 현재 추적 중인 플레이어에게 이미 지급된 도감 ID
+    TSet<FName> GuideBonusAppliedEntryIDs;
 
     // 저장 슬롯 이름
     FString SaveSlotName = TEXT("Project7_ContinueTest");
