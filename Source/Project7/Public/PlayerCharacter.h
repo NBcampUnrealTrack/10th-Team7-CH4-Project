@@ -39,6 +39,9 @@ public:
 	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent,
 		AController* EventInstigator, AActor* DamageCauser) override;
 
+	// 맵 밖으로 떨어졌을 때 (기본 동작은 캐릭터 삭제 -> 대신 사망 + 리스폰)
+	virtual void FellOutOfWorld(const UDamageType& DmgType) override;
+
 	/* ================= 이벤트 ================= */
 
 	UPROPERTY(BlueprintAssignable, Category = "Character|Events")
@@ -173,6 +176,7 @@ protected:
 
 	void ApplyPendingPotion();
 	void ApplyPendingInteraction();
+	void InteractNow(AActor* Target);
 
 	// 도감 연동
 	void BindFieldGuide();
@@ -319,6 +323,13 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0"))
 	float DodgeLaunchStrength = 0.0f;
 
+	// DodgeMontage 가 비어 있을 때: 모션 없이 미끄러지는 회피의 힘 / 지속 시간
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0"))
+	float NoMontageDodgeStrength = 1400.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.05"))
+	float NoMontageDodgeDuration = 0.35f;
+
 	/* ================= 피격 / 사망 ================= */
 
 	// 정면에서 맞았을 때
@@ -393,6 +404,7 @@ private:
 	bool bCelebratePending = false;
 
 	FTimerHandle DodgeInvincibleTimerHandle;
+	FTimerHandle DodgeEndTimerHandle;
 	FTimerHandle HitInvincibleTimerHandle;
 	FTimerHandle RespawnTimerHandle;
 };

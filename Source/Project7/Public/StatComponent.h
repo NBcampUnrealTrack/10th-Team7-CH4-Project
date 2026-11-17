@@ -56,6 +56,23 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Stat|Bonus")
 	bool IsGuideBonusUnlocked(int32 BonusIndex) const { return UnlockedGuideBonuses.Contains(BonusIndex); }
 
+	/* ================= 도감 항목별 보너스 (저장/불러오기용) ================= */
+
+	// 도감 항목 보너스 합계를 "교체"한다. (더하지 않음 -> 같은 값으로 여러 번 불러도 중복 증가 없음)
+	//  - 기본 스탯, AddExtraBonus 보너스, 진행률 단계 보너스는 그대로 유지된다.
+	//  - 최대체력은 PlayerHealthComponent 에 반영되고, OnStatsChanged 가 호출된다.
+	//  - 도감 보너스를 없애려면 (0, 0, 0) 으로 호출
+	UFUNCTION(BlueprintCallable, Category = "Stat|FieldGuide")
+	void SetFieldGuideBonuses(float NewMaxHP, float NewAttack, float NewDefense);
+
+	UFUNCTION(BlueprintPure, Category = "Stat|FieldGuide") float GetFieldGuideBonusMaxHP() const { return FieldGuideMaxHP; }
+	UFUNCTION(BlueprintPure, Category = "Stat|FieldGuide") float GetFieldGuideBonusAttack() const { return FieldGuideAttack; }
+	UFUNCTION(BlueprintPure, Category = "Stat|FieldGuide") float GetFieldGuideBonusDefense() const { return FieldGuideDefense; }
+
+	// 세 값을 한 번에 조회
+	UFUNCTION(BlueprintPure, Category = "Stat|FieldGuide")
+	void GetFieldGuideBonuses(float& OutMaxHP, float& OutAttack, float& OutDefense) const;
+
 protected:
 	/* ================= 기본 스탯 (기획 수치) ================= */
 	// ※ 기본 최대체력은 Health 컴포넌트의 MaxHP 에서 설정
@@ -105,4 +122,14 @@ private:
 	float ExtraMaxHP = 0.0f;
 	float ExtraAttack = 0.0f;
 	float ExtraDefense = 0.0f;
+
+	// 도감 항목별 보너스 합계 (SetFieldGuideBonuses 로 교체)
+	UPROPERTY(VisibleInstanceOnly, Category = "Stat|Runtime")
+	float FieldGuideMaxHP = 0.0f;
+
+	UPROPERTY(VisibleInstanceOnly, Category = "Stat|Runtime")
+	float FieldGuideAttack = 0.0f;
+
+	UPROPERTY(VisibleInstanceOnly, Category = "Stat|Runtime")
+	float FieldGuideDefense = 0.0f;
 };
