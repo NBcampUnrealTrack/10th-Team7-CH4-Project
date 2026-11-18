@@ -228,6 +228,47 @@ void AMonsterBase::PerformAttackHit()
 	}
 }
 
+void AMonsterBase::PerformAttackHit()
+{
+	if (IsDead() || !HasAuthority() || !GetWorld())
+	{
+		return;
+	}
+
+	// 몬스터 앞쪽에 구를 만들어 겹치는 폰 검색
+	const FVector Center = GetActorLocation() + GetActorForwardVector() * AttackHitForwardOffset;
+
+	FCollisionQueryParams Params(FName(TEXT("MonsterAttackHit")), false, this);
+	TArray<FOverlapResult> Overlaps;
+	GetWorld()->OverlapMultiByObjectType(
+		Overlaps, Center, FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeSphere(AttackHitRadius), Params);
+
+#if ENABLE_DRAW_DEBUG
+	if (bDrawAttackDebug)
+	{
+		DrawDebugSphere(GetWorld(), Center, AttackHitRadius, 16, FColor::Red, false, 0.5f);
+	}
+#endif
+
+	// 플레이어만, 한 번의 타격에 한 명당 한 번만 데미지
+	TSet<APawn*> Damaged;
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		APawn* Target = Cast<APawn>(Overlap.GetActor());
+		if (!Target || !Target->IsPlayerControlled() || Damaged.Contains(Target))
+		{
+			continue;
+		}
+
+		Damaged.Add(Target);
+		UGameplayStatics::ApplyDamage(Target, AttackDamage, GetController(), this, UDamageType::StaticClass());
+
+		UE_LOG(LogTemp, Log, TEXT("[Monster] %s 가 %s 에게 데미지 %.1f"), *GetName(), *Target->GetName(), AttackDamage);
+	}
+}
+
 void AMonsterBase::SetWalking() { SetMoveSpeed(WalkSpeed); }
 void AMonsterBase::SetRunning() { SetMoveSpeed(RunSpeed); }
 

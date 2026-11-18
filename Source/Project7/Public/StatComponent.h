@@ -36,6 +36,20 @@ public:
 	// 보너스로 늘어난 최대체력 (실제 최대체력은 Health 컴포넌트의 GetMaxHP)
 	UFUNCTION(BlueprintPure, Category = "Stat") float GetBonusMaxHP() const { return BonusMaxHP; }
 
+	// 최종 공격력에 이미 포함된 보너스 합계.
+	UFUNCTION(BlueprintPure, Category = "Stat")
+	float GetBonusAttack() const
+	{
+		return BonusAttack;
+	}
+
+	// 최종 방어력에 이미 포함된 보너스 합계.
+	UFUNCTION(BlueprintPure, Category = "Stat")
+	float GetBonusDefense() const
+	{
+		return BonusDefense;
+	}
+
 	/* ================= 데미지 계산 ================= */
 
 	// 방어력을 적용한 실제 피해량 계산 (체력은 안 깎음)
