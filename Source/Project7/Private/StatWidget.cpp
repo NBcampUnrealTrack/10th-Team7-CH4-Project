@@ -181,12 +181,12 @@ void UStatWidget::RefreshDisplay()
 
     if (T_Stat_Attack)
     {
-        // 임시: 최종 공격력은 실제 값, 보너스 표시는 0.
+        // 최종 공격력과 그 안에 포함된 보너스를 표시한다.
         T_Stat_Attack->SetText(
             IsValid(Stats)
             ? MakeStatText(
                 Stats->GetAttack(),
-                0.0f
+                Stats->GetBonusAttack()
             )
             : MissingText
         );
@@ -194,12 +194,12 @@ void UStatWidget::RefreshDisplay()
 
     if (T_Stat_Defense)
     {
-        // 임시: 최종 방어력은 실제 값, 보너스 표시는 0.
+        // 최종 방어력과 그 안에 포함된 보너스를 표시한다.
         T_Stat_Defense->SetText(
             IsValid(Stats)
             ? MakeStatText(
                 Stats->GetDefense(),
-                0.0f
+                Stats->GetBonusDefense()
             )
             : MissingText
         );
