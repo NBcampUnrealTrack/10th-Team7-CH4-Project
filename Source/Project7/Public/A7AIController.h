@@ -34,6 +34,11 @@ private:
 	UFUNCTION()
 	void OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus);
 
+	// 추적 대상을 지우고 순찰 상태로 복귀
+	void ClearTarget();
+
 	UPROPERTY(VisibleAnywhere, Category = "AI|Perception")
 	TObjectPtr<UAISenseConfig_Sight> SightConfig;
+
+	FTimerHandle LoseTargetTimerHandle;
 };
