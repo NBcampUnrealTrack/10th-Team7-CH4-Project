@@ -105,6 +105,10 @@ public:
     UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Player")
     bool bPendingContinueRestore = false;
 
+    // 이어하기로 불러온 몬스터 상태를 적용해야 하는지
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Monster|Save")
+    bool bPendingMonsterRestore = false;
+
     // 사망 후 성소에 도착하면 자동 저장해야 하는지 확인
     UPROPERTY(BlueprintReadOnly, Category = "A7|Respawn")
     bool bPendingSanctuaryAutoSave = false;
@@ -198,6 +202,39 @@ public:
     // 몬스터의 최신 누적 처치 횟수를 보관
     UFUNCTION(BlueprintCallable, Category = "A7|FieldGuide|Save")
     void RememberMonsterKillCount(FName EntryID, int32 KillCount);
+
+    // 스테이지 이름과 몬스터 ID를 조합하여
+    // 스테이지별 고유 몬스터 ID 생성
+    UFUNCTION(BlueprintPure, Category = "A7|Monster|Save")
+    FName MakeStageMonsterID(
+        FName StageID,
+        FName MonsterID
+    ) const;
+
+    // 현재 스테이지에서 죽은 몬스터 ID 기록
+    UFUNCTION(BlueprintCallable, Category = "A7|Monster|Save")
+    void RememberDeadMonster(FName MonsterID);
+
+    // 현재 스테이지에서 해당 몬스터가 죽었는지 확인
+    UFUNCTION(BlueprintPure, Category = "A7|Monster|Save")
+    bool IsMonsterDead(FName MonsterID) const;
+
+    // 현재 스테이지의 사망 기록 초기화
+    // 일반적인 스테이지 재입장에 사용
+    UFUNCTION(BlueprintCallable, Category = "A7|Monster|Save")
+    void ClearDeadMonsterRecords();
+
+    // 성소에서 일반 포탈로 스테이지에 입장할 때 호출
+    UFUNCTION(BlueprintCallable, Category = "A7|Monster|Travel")
+    bool PrepareMonstersForNormalStageEntry();
+
+    // 이어하기 몬스터 상태 복원이 완료되었을 때 호출
+    UFUNCTION(BlueprintCallable, Category = "A7|Monster|Save")
+    bool CompleteMonsterRestore();
+
+    // 현재 플레이 중 죽은 몬스터 ID 목록
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Monster|Save")
+    TArray<FName> CurrentDeadMonsterIDs;
 
     // 저장 대상으로 보관 중인 도감 등록 ID
     UPROPERTY(BlueprintReadOnly, Category = "A7|FieldGuide|Save")
