@@ -85,6 +85,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Monster|Perception")
 	float GetSightAngle() const { return SightAngle; }
 
+	// 시야에서 놓친 뒤에도 계속 추적하는 시간(초)
+	UFUNCTION(BlueprintPure, Category = "Monster|Perception")
+	float GetLoseTargetDelay() const { return LoseTargetDelay; }
+
 	// 공격 가능 거리 (이 거리까지 접근하면 멈춤)
 	UFUNCTION(BlueprintPure, Category = "Monster|Combat")
 	float GetAttackRange() const { return AttackRange; }
@@ -163,6 +167,10 @@ protected:
 	// 시야각 (정면 기준 좌우 각도. 60이면 총 120도)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Perception", meta = (ClampMin = "0.0", ClampMax = "180.0"))
 	float SightAngle = 60.f;
+
+	// 시야(거리/각도)를 벗어난 뒤에도 이 시간(초) 동안은 어그로를 유지. 0이면 즉시 풀림
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Perception", meta = (ClampMin = "0.0"))
+	float LoseTargetDelay = 2.f;
 
 	// 근거리는 짧게, 원거리는 길게 설정
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
