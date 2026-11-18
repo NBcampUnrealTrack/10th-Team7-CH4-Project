@@ -9,6 +9,8 @@
 #include "GameFramework/DamageType.h"
 #include "Engine/OverlapResult.h"
 #include "DrawDebugHelpers.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Animation/AnimMontage.h"
 #include "Kismet/GameplayStatics.h"
 #include "Navigation/NavLinkProxy.h"
 #include "Engine/World.h"
@@ -127,11 +129,103 @@ void AMonsterBase::Die()
 		AICon->StopMovement(); // 죽었을때 못 움직이게 하는 코드.
 	}
 
+	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->DisableMovement();
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	DetachFromControllerPendingDestroy();
 
-	SetLifeSpan(DeadLifeSpan);
+	// 사망 모션 재생 (없으면 0초)
+	float DeathDuration = 0.f;
+	if (DeathMontage)
+	{
+		DeathDuration = PlayAnimMontage(DeathMontage);
+	}
+
+	if (bRagdollAfterDeath)
+	{
+		// 몽타주가 블렌드 아웃되기 직전에 래그돌로 전환해서 자세가 튀지 않게 함
+		const float BlendOut = DeathMontage ? DeathMontage->GetDefaultBlendOutTime() : 0.f;
+		const float RagdollDelay = DeathDuration - BlendOut;
+		if (RagdollDelay > KINDA_SMALL_NUMBER)
+		{
+			GetWorldTimerManager().SetTimer(RagdollTimerHandle, this, &AMonsterBase::StartRagdoll, RagdollDelay, false);
+		}
+		else
+		{
+			StartRagdoll();
+		}
+	}
+
+	// 사망 모션이 끝난 뒤 DeadLifeSpan 초 후에 제거
+	SetLifeSpan(DeathDuration + DeadLifeSpan);
+}
+
+void AMonsterBase::StartRagdoll()
+{
+	if (bRagdolling)
+	{
+		return;
+	}
+
+	USkeletalMeshComponent* MeshComp = GetMesh();
+	if (!MeshComp)
+	{
+		return;
+	}
+	bRagdolling = true;
+
+	if (!MeshComp->GetPhysicsAsset())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("%s: 스켈레탈 메시에 Physics Asset이 없어 래그돌이 동작하지 않습니다."), *GetName());
+	}
+
+	// 현재 포즈에서 이어서 물리 시뮬레이션 시작
+	MeshComp->SetCollisionProfileName(TEXT("Ragdoll"));
+	MeshComp->SetAllBodiesSimulatePhysics(true);
+	MeshComp->SetSimulatePhysics(true);
+	MeshComp->WakeAllRigidBodies();
+	MeshComp->bBlendPhysics = true;
+}
+
+void AMonsterBase::PerformAttackHit()
+{
+	if (IsDead() || !HasAuthority() || !GetWorld())
+	{
+		return;
+	}
+
+	// 몬스터 앞쪽에 구를 만들어 겹치는 폰 검색
+	const FVector Center = GetActorLocation() + GetActorForwardVector() * AttackHitForwardOffset;
+
+	FCollisionQueryParams Params(FName(TEXT("MonsterAttackHit")), false, this);
+	TArray<FOverlapResult> Overlaps;
+	GetWorld()->OverlapMultiByObjectType(
+		Overlaps, Center, FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeSphere(AttackHitRadius), Params);
+
+#if ENABLE_DRAW_DEBUG
+	if (bDrawAttackDebug)
+	{
+		DrawDebugSphere(GetWorld(), Center, AttackHitRadius, 16, FColor::Red, false, 0.5f);
+	}
+#endif
+
+	// 플레이어만, 한 번의 타격에 한 명당 한 번만 데미지
+	TSet<APawn*> Damaged;
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		APawn* Target = Cast<APawn>(Overlap.GetActor());
+		if (!Target || !Target->IsPlayerControlled() || Damaged.Contains(Target))
+		{
+			continue;
+		}
+
+		Damaged.Add(Target);
+		UGameplayStatics::ApplyDamage(Target, AttackDamage, GetController(), this, UDamageType::StaticClass());
+
+		UE_LOG(LogTemp, Log, TEXT("[Monster] %s 가 %s 에게 데미지 %.1f"), *GetName(), *Target->GetName(), AttackDamage);
+	}
 }
 
 void AMonsterBase::PerformAttackHit()
