@@ -11,6 +11,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "A7FieldGuideComponent.h"
 #include "StatComponent.h"
+#include "PlayerHealthComponent.h"
 
 AA7GameMode::AA7GameMode()
 {
@@ -682,8 +683,8 @@ void AA7GameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewP
             true
         );
 
-        // 즉시 한 번 복원 시도
-        TryRestorePlayerPotion();
+        // 플레이어 초기화 완료 후 타이머에서 복원하도록 대기
+        // TryRestorePlayerPotion();
     }
 
     // 1. 일반 이어하기 위치 복원
@@ -703,7 +704,8 @@ void AA7GameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewP
             true
         );
 
-        TryRestoreContinuePlayer();
+        // 플레이어 초기화 완료 후 타이머에서 복원하도록 대기
+        // TryRestoreContinuePlayer();
     }
 
     // 2. 사망 후 성소 자동 저장
@@ -1002,6 +1004,36 @@ void AA7GameMode::TryRestoreContinuePlayer()
             LogTemp,
             Warning,
             TEXT("[A7] Continue Restore Completed")
+        );
+
+        // 이어하기 완료 직후 상태 확인
+        LogContinuePlayerStatus(TEXT("IMMEDIATELY AFTER RESTORE"));
+
+        // 기존 진단 타이머 정리
+        GetWorldTimerManager().ClearTimer(
+            ContinueHealthPotionDebugTimer1
+        );
+
+        GetWorldTimerManager().ClearTimer(
+            ContinueHealthPotionDebugTimer3
+        );
+
+        // 1초 후 확인
+        GetWorldTimerManager().SetTimer(
+            ContinueHealthPotionDebugTimer1,
+            this,
+            &AA7GameMode::CheckContinueStatusAfterOneSecond,
+            1.0f,
+            false
+        );
+
+        // 3초 후 확인
+        GetWorldTimerManager().SetTimer(
+            ContinueHealthPotionDebugTimer3,
+            this,
+            &AA7GameMode::CheckContinueStatusAfterThreeSeconds,
+            3.0f,
+            false
         );
     }
 }
@@ -1484,4 +1516,66 @@ void AA7GameMode::TryRestoreFieldGuide()
         Warning,
         TEXT("[A7 Guide] Restore Completed")
     );
+}
+
+void AA7GameMode::LogContinuePlayerStatus(const TCHAR* CheckPoint)
+{
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 DEBUG] %s - World Missing"),
+            CheckPoint);
+        return;
+    }
+
+    APlayerController* PC =
+        UGameplayStatics::GetPlayerController(World, 0);
+
+    APawn* PlayerPawn = IsValid(PC)
+        ? PC->GetPawn()
+        : nullptr;
+
+    if (!IsValid(PlayerPawn))
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 DEBUG] %s - Player Missing"),
+            CheckPoint);
+        return;
+    }
+
+    UPlayerHealthComponent* Health =
+        PlayerPawn->FindComponentByClass<UPlayerHealthComponent>();
+
+    UPotionComponent* Potion =
+        PlayerPawn->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Health) || !IsValid(Potion))
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 DEBUG] %s - Health Or Potion Missing"),
+            CheckPoint);
+        return;
+    }
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7 DEBUG] %s | HP=%.1f/%.1f | Potion=%d/%d | Pawn=%s"),
+        CheckPoint,
+        Health->GetCurrentHP(),
+        Health->GetMaxHP(),
+        Potion->GetRemaining(),
+        Potion->GetCapacity(),
+        *PlayerPawn->GetName()
+    );
+}
+
+void AA7GameMode::CheckContinueStatusAfterOneSecond()
+{
+    LogContinuePlayerStatus(TEXT("AFTER 1 SECOND"));
+}
+
+void AA7GameMode::CheckContinueStatusAfterThreeSeconds()
+{
+    LogContinuePlayerStatus(TEXT("AFTER 3 SECONDS"));
 }
