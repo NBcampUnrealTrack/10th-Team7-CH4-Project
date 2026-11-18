@@ -1074,6 +1074,19 @@ bool AA7GameMode::TravelToSanctuaryForRespawn(AController* PlayerController)
         return false;
     }
 
+    // 성소 이동 직전 도감과 몬스터 처치 기록 보존
+    if (UA7FieldGuideComponent* FieldGuide =
+        CurrentPawn->FindComponentByClass<UA7FieldGuideComponent>())
+    {
+        A7GI->CaptureFieldGuideData(FieldGuide);
+
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Respawn] FieldGuide Data Captured Before Travel")
+        );
+    }
+
     // 3. 포션 컴포넌트 확인
     UPotionComponent* Potion =
         CurrentPawn->FindComponentByClass<UPotionComponent>();
@@ -1309,7 +1322,17 @@ void AA7GameMode::TryAutoSaveAtSanctuary()
         TEXT("[A7 GuideBonus] Sanctuary Bonus Verified")
     );
 
-    // 성소 위치 저장
+    // 성소 자동 저장에서는 이전 스테이지의
+    // 몬스터 사망 상태를 유지하지 않는다.
+    // 도감 등록 기록, 몬스터 누적 처치 횟수,
+    // 포션 상자 개봉 기록은 초기화하지 않는다.
+
+    A7GI->ClearDeadMonsterRecords();
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7 Monster] Sanctuary Monster Records Reset"));
+
+    // 성소 위치 및 기존 게임 진행 데이터 저장
     const bool bSaveSuccess = A7GI->SaveGameData();
 
     // 저장 실패 시 요청 종류를 유지하고 재시도
