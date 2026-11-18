@@ -144,6 +144,9 @@ protected:
 	// 점프 종료 처리 (착지 또는 타임아웃)
 	void FinishLinkJump();
 
+	// 래그돌(물리 시뮬레이션)로 전환
+	void StartRagdoll();
+
 	// 사망 시 도감 처치 기록 + 개체 사망 기록
 	void ReportDeath(AController* Killer);
 
@@ -228,14 +231,26 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat")
 	bool bDrawAttackDebug = false;
 
+	/* ---------------- 사망 ---------------- */
+
+	// 사망 애니메이션 몽타주 (AnimBP에 DefaultSlot 필요). 비워 두면 죽자마자 래그돌
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Death")
+	TObjectPtr<UAnimMontage> DeathMontage;
+
+	// 사망 모션이 끝나갈 때 래그돌로 전환할지 (스켈레탈 메시에 Physics Asset 필요)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Death")
+	bool bRagdollAfterDeath = true;
+
 	UPROPERTY(EditAnywhere, Category = "Monster|HP")
-	float DeadLifeSpan = 5.f; // 사망 후 사라지기까지 시간
+	float DeadLifeSpan = 5.f; // 사망 모션(있다면)이 끝난 뒤 사라지기까지 시간
 
 private:
 
 	FVector HomeLocation = FVector::ZeroVector;
 
 	bool bIsAttacking = false;
+	bool bRagdolling = false;
+	FTimerHandle RagdollTimerHandle;
 
 	// 점프 중 경로 이동을 재개해야 하는 NavLink
 	TWeakObjectPtr<ANavLinkProxy> PendingJumpLink;
