@@ -67,8 +67,21 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Stat|Bonus")
 	void AddExtraBonus(float AddMaxHP, float AddAttack, float AddDefense);
 
+	// 진행률로 단계를 처음부터 다시 계산한다 (저장 불러오기용, 알림 없음).
+	// 진행률이 낮아졌으면 그 위 단계 보너스는 빠진다.
+	UFUNCTION(BlueprintCallable, Category = "Stat|Bonus")
+	void RebuildGuideProgress(float ProgressPercent);
+
 	UFUNCTION(BlueprintPure, Category = "Stat|Bonus")
 	bool IsGuideBonusUnlocked(int32 BonusIndex) const { return UnlockedGuideBonuses.Contains(BonusIndex); }
+
+	// 도감 진행률 단계로 해당 스킬 강화를 받았는지
+	UFUNCTION(BlueprintPure, Category = "Stat|Bonus")
+	bool IsGuideSkillUpgradeUnlocked(EGuideSkillUpgrade Upgrade) const;
+
+	// 진행률 단계로 받은 % 보너스 합계 (UI 표시용, 10 = 10%)
+	UFUNCTION(BlueprintPure, Category = "Stat|Bonus")
+	void GetGuidePercentBonuses(float& OutMaxHPPercent, float& OutAttackPercent, float& OutDefensePercent) const;
 
 	/* ================= 도감 항목별 보너스 (저장/불러오기용) ================= */
 
@@ -108,7 +121,9 @@ protected:
 
 	/* ================= 도감 보너스 단계 ================= */
 
-	// 낮은 단계부터 순서대로 넣어주세요. (30%, 60%, 90% ...)
+	// 낮은 단계부터 순서대로 넣어주세요.
+	// 기본값: 20 / 40 / 60 / 80 / 100% 마다 스탯 +10%
+	// (스킬 강화는 스테이지 도감 80% 방식. 원하면 단계의 Skill Upgrade 로 도감 진행률 강화도 가능)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stat|Bonus")
 	TArray<FGuideStatBonus> GuideBonuses;
 

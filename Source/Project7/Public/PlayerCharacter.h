@@ -125,6 +125,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Character|Respawn")
 	void Revive(const FTransform& RespawnTransform);
 
+	// 저장 파일을 불러온 뒤 호출: 현재 도감 진행률로 스탯 단계 / 스킬 강화를 처음부터 다시 맞춘다 (알림 없음)
+	UFUNCTION(BlueprintCallable, Category = "Character|FieldGuide")
+	void SyncGuideProgress();
+
 	/* ================= 블루프린트에서 구현할 연출 이벤트 ================= */
 
 	// 적 타격 순간 (타격 이펙트, 효과음, 데미지 숫자)
@@ -164,6 +168,16 @@ protected:
 	void SetCharacterState(ECharacterState NewState);
 	void ReturnToIdle();
 	void UpdateMovementSpeed(float DeltaTime);
+
+	// 벽에 붙어 카메라가 캐릭터 안으로 들어가면 카메라를 머리 위로 올린다
+	void UpdateCameraCollision(float DeltaTime);
+
+	// 도감 진행률 단계의 스킬 강화를 전투 컴포넌트에 반영
+	void ApplyGuideSkillUpgrades(bool bNotify);
+
+	// 회피 이동 (경사면에서도 땅에 붙어서 이동)
+	void StartDodgeDash(const FVector& Direction, float Speed, float Duration);
+	void StopDodgeDash();
 
 	// 입력 매핑 등록 + 카메라 상하 각도 제한 (로컬 플레이어 컨트롤러 설정)
 	void SetupLocalPlayerSettings();
@@ -310,6 +324,14 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Camera")
 	TSubclassOf<UCameraShakeBase> DamagedCameraShake;
 
+	// 벽에 붙어서 카메라가 캐릭터 쪽으로 당겨질 때, 최대 이만큼 카메라를 위로 올린다 (cm, 0 = 끄기)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Camera", meta = (ClampMin = "0.0"))
+	float CameraWallRaise = 70.0f;
+
+	// 카메라가 캐릭터 머리에 이 거리(cm)보다 가까우면 캐릭터 모습을 잠깐 숨긴다 (속이 보이는 현상 방지, 0 = 끄기)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Camera", meta = (ClampMin = "0.0"))
+	float CameraHideCharacterDistance = 25.0f;
+
 	/* ================= 회피 ================= */
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge")
@@ -317,18 +339,16 @@ protected:
 
 	// 회피 시작부터 무적 시간 (몽타주에 Invincible 노티파이를 쓰면 0 으로)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0"))
-	float DodgeInvincibleTime = 0.35f;
+	float DodgeInvincibleTime = 0.4f;
 
-	// 회피 애니메이션에 루트모션이 없으면 이 힘으로 밀어준다 (루트모션 있으면 0)
+	// 회피 이동 속도 (cm/s). 회피 애니메이션에 루트모션이 있으면 0 으로 (애니메이션이 직접 이동)
+	// 땅을 따라 이동하므로 경사면에서도 공중에 뜨지 않는다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0"))
-	float DodgeLaunchStrength = 0.0f;
+	float DodgeDashSpeed = 900.0f;
 
-	// DodgeMontage 가 비어 있을 때: 모션 없이 미끄러지는 회피의 힘 / 지속 시간
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0"))
-	float NoMontageDodgeStrength = 1400.0f;
-
+	// 회피 이동 시간 (초). 이동 거리 = 속도 x 시간. 몽타주가 없으면 이 시간이 회피 동작 시간
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.05"))
-	float NoMontageDodgeDuration = 0.35f;
+	float DodgeDashDuration = 0.35f;
 
 	/* ================= 피격 / 사망 ================= */
 
@@ -405,6 +425,14 @@ private:
 
 	FTimerHandle DodgeInvincibleTimerHandle;
 	FTimerHandle DodgeEndTimerHandle;
+
+	// 회피 이동 (RootMotionSource) 번호, 0 = 없음
+	uint16 DodgeRootMotionID = 0;
+
+	// 카메라 벽 보정 (현재 올라간 높이 / 스프링암 기본 TargetOffset)
+	float CurrentCameraRaise = 0.0f;
+	FVector BaseCameraTargetOffset = FVector::ZeroVector;
+	bool bMeshHiddenByCamera = false;
 	FTimerHandle HitInvincibleTimerHandle;
 	FTimerHandle RespawnTimerHandle;
 };
