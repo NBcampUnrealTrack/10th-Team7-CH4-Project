@@ -122,11 +122,18 @@ struct FAttackData
 
 // ─────────────────────────────────────────────
 // 스킬 데이터 = 공격 데이터 + 쿨타임 + 강화 수치
+//  - 스킬 1 (기본값): 평타 데이터를 그대로 쓰고 타수를 추가 (ExtraHits)
+//  - 스킬 2 (기본값): 일정 시간 데미지 증가 버프 (BuffDamageMultiplier / BuffDuration)
+//  두 기능은 어느 스킬에서든 섞어 쓸 수 있다.
 // ─────────────────────────────────────────────
 USTRUCT(BlueprintType)
 struct FSkillData
 {
 	GENERATED_BODY()
+
+	// true: 평타 1타 데이터(몽타주, 투사체, 배율 ...)를 그대로 사용. Attack 의 Montage 를 넣으면 몽타주만 교체
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill")
+	bool bUseBasicAttackData = false;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill")
 	FAttackData Attack;
@@ -135,22 +142,68 @@ struct FSkillData
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill", meta = (ClampMin = "0.0"))
 	float Cooldown = 5.0f;
 
+	/* ───── 타수 추가 ───── */
+
+	// 한 번 공격에 추가로 더 때리는 횟수 (2 = 총 3타). 원거리는 연사, 근접은 같은 범위를 다시 판정
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|MultiHit", meta = (ClampMin = "0", ClampMax = "20"))
+	int32 ExtraHits = 0;
+
+	// 추가 타격 사이 간격 (초)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|MultiHit", meta = (ClampMin = "0.03"))
+	float HitInterval = 0.12f;
+
+	/* ───── 데미지 버프 ───── */
+
+	// 스킬을 쓰면 이 배율로 모든 공격 데미지 증가 (1 = 버프 없음, 1.5 = 50% 증가)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Buff", meta = (ClampMin = "1.0"))
+	float BuffDamageMultiplier = 1.0f;
+
+	// 버프 지속 시간 (초, 0 = 버프 없음)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Buff", meta = (ClampMin = "0.0"))
+	float BuffDuration = 0.0f;
+
+	/* ───── 강화 (도감 진행률로 해금) ───── */
+
 	// 강화 후 데미지에 추가로 곱해지는 배율 (1.5 = 50% 증가)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Upgrade", meta = (ClampMin = "1.0"))
-	float UpgradeDamageScale = 1.5f;
+	float UpgradeDamageScale = 1.0f;
 
 	// 강화 후 줄어드는 쿨타임 (초)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Upgrade", meta = (ClampMin = "0.0"))
 	float UpgradeCooldownReduction = 1.0f;
+
+	// 강화 후 추가 타수
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Upgrade", meta = (ClampMin = "0", ClampMax = "20"))
+	int32 UpgradeExtraHits = 0;
+
+	// 강화 후 버프 배율 추가 (0.25 = 1.5배 -> 1.75배)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Upgrade", meta = (ClampMin = "0.0"))
+	float UpgradeBuffMultiplierBonus = 0.0f;
+
+	// 강화 후 버프 시간 추가 (초)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Upgrade", meta = (ClampMin = "0.0"))
+	float UpgradeBuffDurationBonus = 0.0f;
 
 	// 강화 후 사용할 다른 몽타주 (비워두면 기존 몽타주 그대로)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Skill|Upgrade")
 	TObjectPtr<UAnimMontage> UpgradedMontage = nullptr;
 };
 
+// 도감 진행률 단계에서 받는 스킬 강화
+UENUM(BlueprintType)
+enum class EGuideSkillUpgrade : uint8
+{
+	None    UMETA(DisplayName = "None"),
+	Skill1  UMETA(DisplayName = "Skill 1 Upgrade"),
+	Skill2  UMETA(DisplayName = "Skill 2 Upgrade"),
+	All     UMETA(DisplayName = "All Skills Upgrade")   // 스킬 1, 2 일괄 강화
+};
+
 // ─────────────────────────────────────────────
 // 도감 진행률 보너스 한 단계
-//  예) 30% 달성 -> 최대체력 +20 / 60% -> 공격력 +5 / 90% -> 방어력 +5
+//  기본값: 20 / 40 / 60 / 80 / 100% -> 체력·공격력·방어력 기본값의 +10%
+//  (스킬 강화 기본은 스테이지 도감 80%: Stage A -> 스킬 1, Stage B -> 스킬 2)
+//  % 보너스와 고정 수치 보너스는 함께 써도 된다.
 // ─────────────────────────────────────────────
 USTRUCT(BlueprintType)
 struct FGuideStatBonus
@@ -159,7 +212,23 @@ struct FGuideStatBonus
 
 	// 이 보너스를 받기 위한 도감 진행률 (0~100)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Bonus", meta = (ClampMin = "0.0", ClampMax = "100.0"))
-	float RequiredProgress = 30.0f;
+	float RequiredProgress = 20.0f;
+
+	// 기본 스탯 대비 % 증가 (10 = 기본값의 10%). 여러 단계는 더해진다 (10% + 10% = 20%)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Bonus|Percent")
+	float MaxHPPercent = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Bonus|Percent")
+	float AttackPercent = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Bonus|Percent")
+	float DefensePercent = 0.0f;
+
+	// 이 단계에서 스킬 강화 (None 이면 스탯만)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Bonus")
+	EGuideSkillUpgrade SkillUpgrade = EGuideSkillUpgrade::None;
+
+	// ↓ 고정 수치 보너스
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Bonus")
 	float BonusMaxHP = 0.0f;

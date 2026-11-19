@@ -25,6 +25,7 @@
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/RootMotionSource.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
@@ -50,7 +51,10 @@ APlayerCharacter::APlayerCharacter()
 	SpringArm->bUsePawnControlRotation = true;                    // 마우스 회전을 따라 돈다
 	SpringArm->bEnableCameraLag = true;                           // 카메라가 살짝 늦게 따라와서 부드러움
 	SpringArm->CameraLagSpeed = 12.0f;
-	SpringArm->ProbeSize = 12.0f;
+	SpringArm->SocketOffset = FVector(0.0f, 45.0f, 0.0f);         // 카메라를 오른쪽으로 -> 캐릭터가 화면 중앙보다 살짝 왼쪽
+	SpringArm->bDoCollisionTest = true;                           // 벽에 막히면 카메라를 당긴다
+	SpringArm->ProbeChannel = ECC_Camera;
+	SpringArm->ProbeSize = 20.0f;                                 // 카메라가 벽에 너무 붙어 벽 속이 보이지 않도록 여유
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(SpringArm, USpringArmComponent::SocketName);
@@ -90,6 +94,7 @@ void APlayerCharacter::BeginPlay()
 	Super::BeginPlay();   // 여기서 모든 컴포넌트의 BeginPlay 가 먼저 실행된다
 
 	bDefaultOrientToMovement = GetCharacterMovement()->bOrientRotationToMovement;
+	BaseCameraTargetOffset = SpringArm->TargetOffset;
 
 	SetupLocalPlayerSettings();
 
@@ -147,6 +152,7 @@ void APlayerCharacter::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 
 	UpdateMovementSpeed(DeltaTime);
+	UpdateCameraCollision(DeltaTime);
 
 	// 바빠서 미뤄둔 기뻐하기 모션 -> 행동 가능해지면 재생
 	if (bCelebratePending && CanStartAction())
@@ -179,6 +185,63 @@ void APlayerCharacter::UpdateMovementSpeed(float DeltaTime)
 	}
 
 	MoveComp->MaxWalkSpeed = TargetSpeed;
+}
+
+void APlayerCharacter::UpdateCameraCollision(float DeltaTime)
+{
+	UWorld* World = GetWorld();
+	if (!World || !SpringArm || !Camera || !IsLocallyControlled())
+	{
+		return;
+	}
+
+	// 1) 벽 때문에 카메라가 얼마나 당겨지는지 "원래 위치" 기준으로 직접 검사
+	//    (올린 높이를 기준으로 검사하면 올렸다 내렸다 떨리므로)
+	float TargetRaise = 0.0f;
+	float FreeDistance = SpringArm->TargetArmLength;
+
+	if (CameraWallRaise > 0.0f && SpringArm->bDoCollisionTest && SpringArm->TargetArmLength > 1.0f)
+	{
+		const FVector Origin = SpringArm->GetComponentLocation() + BaseCameraTargetOffset;
+		const FRotator ArmRotation = SpringArm->GetTargetRotation();
+		const FVector Desired = Origin - ArmRotation.Vector() * SpringArm->TargetArmLength
+			+ FRotationMatrix(ArmRotation).TransformVector(SpringArm->SocketOffset);
+
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(CameraWallCheck), false, this);
+		FHitResult Hit;
+		if (World->SweepSingleByChannel(Hit, Origin, Desired, FQuat::Identity, SpringArm->ProbeChannel,
+			FCollisionShape::MakeSphere(SpringArm->ProbeSize), Params))
+		{
+			// 원래 거리의 절반보다 더 당겨지면 그만큼 위로 올린다
+			const float Alpha = FMath::Clamp((0.5f - Hit.Time) / 0.5f, 0.0f, 1.0f);
+			TargetRaise = CameraWallRaise * Alpha;
+			FreeDistance = SpringArm->TargetArmLength * Hit.Time;
+		}
+	}
+
+	CurrentCameraRaise = FMath::FInterpTo(CurrentCameraRaise, TargetRaise, DeltaTime, 8.0f);
+
+	// 2) 스프링암 시작점을 위로 올림 -> 카메라가 머리 위에서 내려다보는 위치로
+	SpringArm->TargetOffset = BaseCameraTargetOffset + FVector(0.0f, 0.0f, CurrentCameraRaise);
+
+	// 올라간 만큼 카메라를 아래로 숙여서 캐릭터가 화면에 계속 보이도록
+	const float LookDownPitch = CurrentCameraRaise > 0.5f
+		? FMath::RadiansToDegrees(FMath::Atan2(CurrentCameraRaise, FMath::Max(FreeDistance, 40.0f))) * 0.6f
+		: 0.0f;
+	Camera->SetRelativeRotation(FRotator(-LookDownPitch, 0.0f, 0.0f));
+
+	// 3) 그래도 카메라가 머리 안까지 들어오면 내 화면에서만 캐릭터를 숨긴다 (속이 비쳐 보이는 것 방지)
+	if (CameraHideCharacterDistance > 0.0f && GetMesh())
+	{
+		const FVector Head = GetActorLocation()
+			+ FVector(0.0f, 0.0f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 15.0f);
+		const bool bTooClose = FVector::Dist(Camera->GetComponentLocation(), Head) < CameraHideCharacterDistance;
+		if (bTooClose != bMeshHiddenByCamera)
+		{
+			bMeshHiddenByCamera = bTooClose;
+			GetMesh()->SetOwnerNoSee(bTooClose);
+		}
+	}
 }
 
 /* ================================================================== */
@@ -441,7 +504,7 @@ void APlayerCharacter::OnDodge()
 	// 입력 방향으로 구른다 (입력이 없으면 바라보는 방향)
 	FaceMovementInputDirection();
 
-	float LaunchStrength = DodgeLaunchStrength;
+	float DashSpeed = DodgeDashSpeed;
 
 	if (DodgeMontage)
 	{
@@ -464,9 +527,13 @@ void APlayerCharacter::OnDodge()
 			{
 				ReturnToIdle();
 			}
-		}), NoMontageDodgeDuration, false);
+		}), DodgeDashDuration, false);
 
-		LaunchStrength = FMath::Max(LaunchStrength, NoMontageDodgeStrength);
+		// 모션이 없으면 루트모션도 없으니 반드시 밀어준다
+		if (DashSpeed <= 0.0f)
+		{
+			DashSpeed = 900.0f;
+		}
 	}
 
 	// 무적 시간 (i-frame)
@@ -483,9 +550,47 @@ void APlayerCharacter::OnDodge()
 	}
 
 	// 루트모션 없는 회피 애니메이션용 (모션이 없을 때도 사용)
-	if (LaunchStrength > 0.0f)
+	//  ※ 예전 LaunchCharacter 방식은 캐릭터를 "공중" 상태로 만들어서,
+	//    내리막에서는 붕 떠서 회피가 끊기고 / 오르막에서는 경사에 막혀 거의 못 움직였다.
+	//    지금은 땅을 따라 일정 속도로 이동시킨다.
+	if (DashSpeed > 0.0f)
 	{
-		LaunchCharacter(GetActorForwardVector() * LaunchStrength, true, false);
+		StartDodgeDash(GetActorForwardVector(), DashSpeed, DodgeDashDuration);
+	}
+}
+
+void APlayerCharacter::StartDodgeDash(const FVector& Direction, float Speed, float Duration)
+{
+	StopDodgeDash();
+
+	const FVector Flat = Direction.GetSafeNormal2D();
+	if (Flat.IsNearlyZero())
+	{
+		return;
+	}
+
+	// RootMotionSource: 애니메이션 루트모션처럼 이동을 덮어쓴다.
+	//  - 수평 속도만 정하고 높이(Z)는 무시 -> 걷기 상태로 경사를 따라 붙어서 이동
+	//  - 끝나면 속도를 조깅 속도로 줄여서 미끄러지지 않게
+	TSharedPtr<FRootMotionSource_ConstantForce> Dash = MakeShared<FRootMotionSource_ConstantForce>();
+	Dash->InstanceName = TEXT("PlayerDodgeDash");
+	Dash->AccumulateMode = ERootMotionAccumulateMode::Override;
+	Dash->Priority = 5;
+	Dash->Force = Flat * Speed;
+	Dash->Duration = Duration;
+	Dash->Settings.SetFlag(ERootMotionSourceSettingsFlags::IgnoreZAccumulate);
+	Dash->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::ClampVelocity;
+	Dash->FinishVelocityParams.ClampVelocity = JogSpeed;
+
+	DodgeRootMotionID = GetCharacterMovement()->ApplyRootMotionSource(Dash);
+}
+
+void APlayerCharacter::StopDodgeDash()
+{
+	if (DodgeRootMotionID != 0)
+	{
+		GetCharacterMovement()->RemoveRootMotionSourceByID(DodgeRootMotionID);
+		DodgeRootMotionID = 0;
 	}
 }
 
@@ -607,6 +712,7 @@ void APlayerCharacter::HandleDeath(AController* Killer)
 
 	SetCharacterState(ECharacterState::Dead);
 
+	StopDodgeDash();
 	GetCharacterMovement()->StopMovementImmediately();
 
 	// 몬스터가 쓰러진 캐릭터에 걸리지 않도록 Pawn 과의 충돌만 끈다 (바닥은 그대로 밟음)
@@ -678,6 +784,7 @@ void APlayerCharacter::Revive(const FTransform& RespawnTransform)
 
 	++ActionSerial;
 	StopAnimMontage();
+	StopDodgeDash();
 
 	SetActorLocationAndRotation(RespawnTransform.GetLocation(), RespawnTransform.Rotator(),
 		false, nullptr, ETeleportType::TeleportPhysics);
@@ -865,6 +972,7 @@ void APlayerCharacter::HandleGuideEntryRegistered(FName EntryID)
 	{
 		RefreshGuideProgress(true);
 
+		// (이전 방식) 스테이지 강화. bUseStageSkillUpgrades 가 꺼져 있으면 아무것도 안 함
 		if (CombatComponent->bAutoAcquireSkillUpgrades)
 		{
 			CombatComponent->TryAcquireSkillUpgrades();
@@ -876,8 +984,53 @@ void APlayerCharacter::RefreshGuideProgress(bool bNotify)
 {
 	if (FieldGuideComponent)
 	{
-		// 전체 도감 수집률(0~100) 기준으로 스탯 보너스 단계 확인
+		// 전체 도감 수집률(0~100) 기준으로 단계 확인: 20/60/100% 스탯, 40/80% 스킬 강화
 		StatComponent->UpdateGuideProgress(FieldGuideComponent->GetCollectionProgress(), bNotify);
+		ApplyGuideSkillUpgrades(bNotify);
+	}
+}
+
+void APlayerCharacter::ApplyGuideSkillUpgrades(bool bNotify)
+{
+	// 강화를 끄는 것은 SyncGuideProgress 에서만 (이전 방식 스테이지 강화를 덮어쓰지 않도록)
+	if (StatComponent->IsGuideSkillUpgradeUnlocked(EGuideSkillUpgrade::Skill1))
+	{
+		CombatComponent->SetSkillUpgraded(EAttackType::Skill1, true, bNotify);
+	}
+	if (StatComponent->IsGuideSkillUpgradeUnlocked(EGuideSkillUpgrade::Skill2))
+	{
+		CombatComponent->SetSkillUpgraded(EAttackType::Skill2, true, bNotify);
+	}
+}
+
+void APlayerCharacter::SyncGuideProgress()
+{
+	if (!FieldGuideComponent)
+	{
+		FieldGuideComponent = FindComponentByClass<UA7FieldGuideComponent>();
+	}
+	if (!FieldGuideComponent)
+	{
+		return;
+	}
+
+	// 저장 당시 진행률로 처음부터 다시 계산 (진행률이 낮아졌으면 그 위 단계는 빠짐)
+	StatComponent->RebuildGuideProgress(FieldGuideComponent->GetCollectionProgress());
+
+	if (!CombatComponent->bUseStageSkillUpgrades)
+	{
+		CombatComponent->SetSkillUpgraded(EAttackType::Skill1,
+			StatComponent->IsGuideSkillUpgradeUnlocked(EGuideSkillUpgrade::Skill1), false);
+		CombatComponent->SetSkillUpgraded(EAttackType::Skill2,
+			StatComponent->IsGuideSkillUpgradeUnlocked(EGuideSkillUpgrade::Skill2), false);
+	}
+	else
+	{
+		// 스테이지 강화 기록(GameInstance)으로 처음부터 다시 맞춘다
+		CombatComponent->SetSkillUpgraded(EAttackType::Skill1, false, false);
+		CombatComponent->SetSkillUpgraded(EAttackType::Skill2, false, false);
+		CombatComponent->ApplySkillUpgradesFromGameInstance(false);
+		ApplyGuideSkillUpgrades(false);
 	}
 }
 
@@ -902,10 +1055,19 @@ void APlayerCharacter::HandleEnemyKilled(AActor* Target)
 
 void APlayerCharacter::HandleGuideBonusUnlocked(int32 BonusIndex, const FGuideStatBonus& Bonus)
 {
-	PlayCelebrate();
+	// 스킬 강화 단계는 OnSkillUpgraded -> HandleSkillUpgraded 에서 기뻐하므로 중복 재생하지 않는다
+	if (Bonus.SkillUpgrade == EGuideSkillUpgrade::None)
+	{
+		PlayCelebrate();
+	}
 }
 
 void APlayerCharacter::HandleSkillUpgraded(EAttackType SkillType)
 {
+	// 80% 일괄 강화 때 스킬 1, 2 이벤트가 연달아 와도 기뻐하기는 한 번만
+	if (CharacterState == ECharacterState::Celebrating || bCelebratePending)
+	{
+		return;
+	}
 	PlayCelebrate();
 }
