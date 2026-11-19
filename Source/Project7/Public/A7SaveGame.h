@@ -103,4 +103,10 @@ public:
     // 저장 당시 플레이어의 최대 체력 (검증용)
     UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Health")
     float SavedMaxHP = 0.0f;
+
+    // 마지막 저장 시점에 죽어 있던 몬스터의 고유 ID 목록
+    // 일반 이어하기에서만 사용
+    // 성소 방문 후 스테이지 재입장 시에는 적용하지 않음
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Monster")
+    TArray<FName> SavedDeadMonsterIDs;
 };

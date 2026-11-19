@@ -256,4 +256,17 @@ protected:
 
     // 포션 복원 최대 시도 횟수
     static constexpr int32 MaxPotionRestoreAttempts = 100;
+
+    // 실제 플레이어의 체력과 포션 상태 출력
+    void LogContinuePlayerStatus(const TCHAR* CheckPoint);
+
+    // 이어하기 1초 후 상태 확인
+    void CheckContinueStatusAfterOneSecond();
+
+    // 이어하기 3초 후 상태 확인
+    void CheckContinueStatusAfterThreeSeconds();
+
+    // 진단용 타이머
+    FTimerHandle ContinueHealthPotionDebugTimer1;
+    FTimerHandle ContinueHealthPotionDebugTimer3;
 };

@@ -36,6 +36,8 @@ void UA7GameInstance::StartNewGame()
 
     SavedGuideEntries.Empty();
     SavedMonsterKillCounts.Empty();
+    CurrentDeadMonsterIDs.Empty();
+    bPendingMonsterRestore = false;
 
     // 새 게임 시작 시 포션 기록 초기화
     SavedPotionCapacity = 0;
@@ -301,6 +303,9 @@ bool UA7GameInstance::SaveGameData()
     SaveObject->MonsterGuideKillCounts =
         SavedMonsterKillCounts;
 
+    // 현재 죽어 있는 몬스터 목록을 저장 파일에 기록
+    SaveObject->SavedDeadMonsterIDs = CurrentDeadMonsterIDs;
+
     // 포션 상태 저장
     SaveObject->SavedPotionCapacity =
         SavedPotionCapacity;
@@ -547,6 +552,9 @@ bool UA7GameInstance::LoadGameData()
     // 몬스터 처치 기록 불러오기
     SavedMonsterKillCounts =
         SaveObject->MonsterGuideKillCounts;
+
+    // 마지막 저장 시점의 몬스터 사망 목록 복원
+    CurrentDeadMonsterIDs = SaveObject->SavedDeadMonsterIDs;
 
     // 저장된 포션 개수 복원
     SetPotionSaveData(
@@ -868,6 +876,107 @@ void UA7GameInstance::RememberMonsterKillCount(FName EntryID,int32 KillCount)
     );
 }
 
+FName UA7GameInstance::MakeStageMonsterID(FName StageID, FName MonsterID) const
+{
+    // 잘못된 ID 확인
+    if (StageID.IsNone() || MonsterID.IsNone())
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 Monster] Invalid Stage Or Monster ID"));
+
+        return NAME_None;
+    }
+
+    // 스테이지와 몬스터 ID 조합
+    const FString CombinedID = FString::Printf(
+        TEXT("%s_%s"),
+        *StageID.ToString(),
+        *MonsterID.ToString()
+    );
+
+    return FName(*CombinedID);
+}
+
+// 몬스터 개체별 사망 기록
+void UA7GameInstance::RememberDeadMonster(FName MonsterID)
+{
+    if (MonsterID.IsNone())
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Invalid Monster ID"));
+        return;
+    }
+
+    CurrentDeadMonsterIDs.AddUnique(MonsterID);
+
+    UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Dead Monster Remembered: %s"),
+        *MonsterID.ToString());
+}
+
+bool UA7GameInstance::IsMonsterDead(FName MonsterID) const
+{
+    if (MonsterID.IsNone())
+    {
+        return false;
+    }
+
+    return CurrentDeadMonsterIDs.Contains(MonsterID);
+}
+
+void UA7GameInstance::ClearDeadMonsterRecords()
+{
+    CurrentDeadMonsterIDs.Empty();
+
+    // 일반 스테이지 초기화 시
+    // 이전 이어하기 몬스터 복원 예약도 취소
+    bPendingMonsterRestore = false;
+
+    UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Current Dead Monster Records Cleared"));
+}
+
+bool UA7GameInstance::PrepareMonstersForNormalStageEntry()
+{
+    // 이어하기 복원 중에는 초기화 금지
+    if (bPendingContinueRestore || bPendingMonsterRestore)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Normal Entry Rejected: Continue Pending"));
+
+        return false;
+    }
+
+    // 사망 후 성소 자동 저장이 진행 중이라면 초기화 금지
+    if (bPendingSanctuaryAutoSave)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Normal Entry Rejected: Sanctuary Save Pending"));
+
+        return false;
+    }
+
+    // 일반 스테이지 입장에서는 몬스터 사망 기록만 초기화
+    ClearDeadMonsterRecords();
+
+    UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Normal Stage Entry Prepared"));
+
+    return true;
+}
+
+bool UA7GameInstance::CompleteMonsterRestore()
+{
+    // 몬스터 복원 요청이 없는 경우
+    if (!bPendingMonsterRestore)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] No Pending Monster Restore"));
+
+        return false;
+    }
+
+    // 몬스터 복원 완료 상태로 변경
+    bPendingMonsterRestore = false;
+
+    UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Monster Restore Completed"));
+
+    return true;
+}
+
 bool UA7GameInstance::RestoreSavedPlayerTransform()
 {
     // 저장된 위치 정보가 없으면 복원하지 않음
@@ -948,161 +1057,57 @@ bool UA7GameInstance::RestoreSavedPlayerTransform()
 
 bool UA7GameInstance::ContinueSavedGame()
 {
-    // 저장 파일이 있는지 확인
+    // 1. 저장 파일 존재 여부 확인
     if (!DoesSaveExist())
     {
         UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Failed: No Save Data"));
-
         return false;
     }
 
-    // 저장 데이터 불러오기
+    // 2. 마지막 저장 데이터 불러오기
     if (!LoadGameData())
     {
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[A7] Continue Failed: LoadGameData Failed")
-        );
-
+        UE_LOG(LogTemp, Error, TEXT("[A7] Continue Failed: LoadGameData Failed"));
         return false;
     }
 
-    // 저장된 플레이어 위치가 있는지 확인
+    // 3. 저장된 플레이어 위치 정보 확인
     if (!bHasSavedPlayerTransform || SavedLevelName.IsEmpty())
     {
         UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Failed: No Saved Player Location"));
-
         return false;
     }
 
-    // 현재 월드 확인
+    // 4. 현재 월드 확인
     UWorld* World = GetWorld();
 
     if (!World)
     {
-        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Failed: World Not Found"));
-
+        UE_LOG(LogTemp, Error, TEXT("[A7] Continue Failed: World Not Found"));
         return false;
     }
 
-    // 저장된 맵 이름 확인
+    // 5. 플레이어 복원 예약
+    // 기존 GameMode의 복원 타이머가 처리
+    bPendingContinueRestore = true;
+
+    // 6. 몬스터 복원 예약
+    // 실제 몬스터 적용은 다음 단계에서 연결
+    bPendingMonsterRestore = true;
+
+    // 7. 현재 맵과 저장 맵 확인
     const FString CurrentLevelName =
         UGameplayStatics::GetCurrentLevelName(World, true);
 
-    // 이어하기 위치 복원을 예약
-    bPendingContinueRestore = true;
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Continue: Current=%s, Saved=%s"),
+        *CurrentLevelName,
+        *SavedLevelName);
 
-    // 이미 저장된 맵에 있다면 이동하지 않음
-    if (CurrentLevelName == SavedLevelName)
-    {
-        UE_LOG(
-            LogTemp,
-            Warning,
-            TEXT("[A7] Continue: Already In Saved Level")
-        );
-
-        // 1. 먼저 저장된 포션 상태를 복원한다.
-        // 포션 복원에 실패하면 플레이어 위치를 이동하지 않는다.
-        if (!RestorePotionStateToCurrentPlayer())
-        {
-            UE_LOG(
-                LogTemp,
-                Error,
-                TEXT("[A7 Potion] Same Level Continue Failed: Potion Restore Failed")
-            );
-
-            // 포션 복원에 실패했으므로 자동 재시도 시작
-            AA7GameMode* A7Mode = Cast<AA7GameMode>(
-                UGameplayStatics::GetGameMode(World)
-            );
-
-            if (IsValid(A7Mode))
-            {
-                A7Mode->StartPendingContinueRestore();
-            }
-            else
-            {
-                UE_LOG(
-                    LogTemp,
-                    Error,
-                    TEXT("[A7] Continue Retry Failed: A7GameMode Not Found")
-                );
-            }
-
-            // 포션과 위치 복원 대기 상태 유지
-            return false;
-        }
-
-        UE_LOG(
-            LogTemp,
-            Warning,
-            TEXT("[A7 Potion] Same Level Continue: Potion Restore Completed")
-        );
-
-        // 체력 복원이 완료된 뒤 위치를 복원한다.
-        if (!RestoreSavedPlayerHealth())
-        {
-            UE_LOG(LogTemp, Warning, TEXT("[A7 Health] Same Level Restore Waiting"));
-
-            AA7GameMode* A7Mode = Cast<AA7GameMode>(
-                UGameplayStatics::GetGameMode(World));
-
-            if (IsValid(A7Mode))
-            {
-                A7Mode->StartPendingContinueRestore();
-            }
-
-            return false;
-        }
-
-        // 2. 포션 복원이 성공한 경우에만
-        // 저장된 위치와 방향을 복원한다.
-        if (!RestoreSavedPlayerTransform())
-        {
-            UE_LOG(
-                LogTemp,
-                Error,
-                TEXT("[A7] Same Level Continue Failed: Transform Restore Failed")
-            );
-
-            // 위치 복원 실패 시 자동 재시도 시작
-            AA7GameMode* A7Mode = Cast<AA7GameMode>(
-                UGameplayStatics::GetGameMode(World)
-            );
-
-            if (IsValid(A7Mode))
-            {
-                A7Mode->StartPendingContinueRestore();
-            }
-            else
-            {
-                UE_LOG(
-                    LogTemp,
-                    Error,
-                    TEXT("[A7] Continue Retry Failed: A7GameMode Not Found")
-                );
-            }
-
-            // 이어하기 위치 복원 대기 상태 유지
-            return false;
-        }
-
-        // 3. 포션과 위치 복원이 모두 성공했을 때만
-        // 이어하기 위치 복원 대기 상태를 해제한다.
-        bPendingContinueRestore = false;
-
-        UE_LOG(
-            LogTemp,
-            Warning,
-            TEXT("[A7] Continue: Same Level Restore Completed")
-        );
-
-        return true;
-    }
-
-    // 저장된 맵으로 이동
-    UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Opening Level %s"),
+    // 8. 같은 맵이어도 다시 불러온다.
+    // 저장 이후에 제거된 몬스터를
+    // 맵의 초기 배치 상태로 되돌리기 위함
+    UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Reloading Saved Level %s"),
         *SavedLevelName);
 
     UGameplayStatics::OpenLevel(

@@ -11,6 +11,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "A7FieldGuideComponent.h"
 #include "StatComponent.h"
+#include "PlayerHealthComponent.h"
 
 AA7GameMode::AA7GameMode()
 {
@@ -682,8 +683,8 @@ void AA7GameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewP
             true
         );
 
-        // 즉시 한 번 복원 시도
-        TryRestorePlayerPotion();
+        // 플레이어 초기화 완료 후 타이머에서 복원하도록 대기
+        // TryRestorePlayerPotion();
     }
 
     // 1. 일반 이어하기 위치 복원
@@ -703,7 +704,8 @@ void AA7GameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewP
             true
         );
 
-        TryRestoreContinuePlayer();
+        // 플레이어 초기화 완료 후 타이머에서 복원하도록 대기
+        // TryRestoreContinuePlayer();
     }
 
     // 2. 사망 후 성소 자동 저장
@@ -1003,6 +1005,36 @@ void AA7GameMode::TryRestoreContinuePlayer()
             Warning,
             TEXT("[A7] Continue Restore Completed")
         );
+
+        // 이어하기 완료 직후 상태 확인
+        LogContinuePlayerStatus(TEXT("IMMEDIATELY AFTER RESTORE"));
+
+        // 기존 진단 타이머 정리
+        GetWorldTimerManager().ClearTimer(
+            ContinueHealthPotionDebugTimer1
+        );
+
+        GetWorldTimerManager().ClearTimer(
+            ContinueHealthPotionDebugTimer3
+        );
+
+        // 1초 후 확인
+        GetWorldTimerManager().SetTimer(
+            ContinueHealthPotionDebugTimer1,
+            this,
+            &AA7GameMode::CheckContinueStatusAfterOneSecond,
+            1.0f,
+            false
+        );
+
+        // 3초 후 확인
+        GetWorldTimerManager().SetTimer(
+            ContinueHealthPotionDebugTimer3,
+            this,
+            &AA7GameMode::CheckContinueStatusAfterThreeSeconds,
+            3.0f,
+            false
+        );
     }
 }
 
@@ -1072,6 +1104,19 @@ bool AA7GameMode::TravelToSanctuaryForRespawn(AController* PlayerController)
         );
 
         return false;
+    }
+
+    // 성소 이동 직전 도감과 몬스터 처치 기록 보존
+    if (UA7FieldGuideComponent* FieldGuide =
+        CurrentPawn->FindComponentByClass<UA7FieldGuideComponent>())
+    {
+        A7GI->CaptureFieldGuideData(FieldGuide);
+
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Respawn] FieldGuide Data Captured Before Travel")
+        );
     }
 
     // 3. 포션 컴포넌트 확인
@@ -1309,7 +1354,17 @@ void AA7GameMode::TryAutoSaveAtSanctuary()
         TEXT("[A7 GuideBonus] Sanctuary Bonus Verified")
     );
 
-    // 성소 위치 저장
+    // 성소 자동 저장에서는 이전 스테이지의
+    // 몬스터 사망 상태를 유지하지 않는다.
+    // 도감 등록 기록, 몬스터 누적 처치 횟수,
+    // 포션 상자 개봉 기록은 초기화하지 않는다.
+
+    A7GI->ClearDeadMonsterRecords();
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7 Monster] Sanctuary Monster Records Reset"));
+
+    // 성소 위치 및 기존 게임 진행 데이터 저장
     const bool bSaveSuccess = A7GI->SaveGameData();
 
     // 저장 실패 시 요청 종류를 유지하고 재시도
@@ -1461,4 +1516,66 @@ void AA7GameMode::TryRestoreFieldGuide()
         Warning,
         TEXT("[A7 Guide] Restore Completed")
     );
+}
+
+void AA7GameMode::LogContinuePlayerStatus(const TCHAR* CheckPoint)
+{
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 DEBUG] %s - World Missing"),
+            CheckPoint);
+        return;
+    }
+
+    APlayerController* PC =
+        UGameplayStatics::GetPlayerController(World, 0);
+
+    APawn* PlayerPawn = IsValid(PC)
+        ? PC->GetPawn()
+        : nullptr;
+
+    if (!IsValid(PlayerPawn))
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 DEBUG] %s - Player Missing"),
+            CheckPoint);
+        return;
+    }
+
+    UPlayerHealthComponent* Health =
+        PlayerPawn->FindComponentByClass<UPlayerHealthComponent>();
+
+    UPotionComponent* Potion =
+        PlayerPawn->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Health) || !IsValid(Potion))
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 DEBUG] %s - Health Or Potion Missing"),
+            CheckPoint);
+        return;
+    }
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7 DEBUG] %s | HP=%.1f/%.1f | Potion=%d/%d | Pawn=%s"),
+        CheckPoint,
+        Health->GetCurrentHP(),
+        Health->GetMaxHP(),
+        Potion->GetRemaining(),
+        Potion->GetCapacity(),
+        *PlayerPawn->GetName()
+    );
+}
+
+void AA7GameMode::CheckContinueStatusAfterOneSecond()
+{
+    LogContinuePlayerStatus(TEXT("AFTER 1 SECOND"));
+}
+
+void AA7GameMode::CheckContinueStatusAfterThreeSeconds()
+{
+    LogContinuePlayerStatus(TEXT("AFTER 3 SECONDS"));
 }
