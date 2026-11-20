@@ -9,6 +9,9 @@
 // 실제 헤더는 cpp에서 포함하고, 여기서는 클래스 이름만 알린다.
 class UTitleWidget;
 
+// 로딩 화면 UI 클래스의 전방 선언.
+class ULoadingFadeWidget;
+
 // 이동할 레벨을 나타내는 UWorld 클래스의 전방 선언.
 // 헤더 전체를 포함하지 않고 클래스 이름을 사용할 수 있게 한다.
 class UWorld;
@@ -45,4 +48,18 @@ protected:
     // BP_TitlePlayerController에서 이동할 레벨 에셋을 지정한다.
     UPROPERTY(EditDefaultsOnly, Category = "Title")
     TSoftObjectPtr<UWorld> InGameLevel;
+
+    // 타이틀에서 사용할 로딩 화면.
+    UPROPERTY(EditDefaultsOnly, Category = "Loading")
+    TSubclassOf<ULoadingFadeWidget> LoadingFadeWidgetClass;
+
+    UPROPERTY(Transient)
+    TObjectPtr<ULoadingFadeWidget> LoadingFadeWidget;
+
+    // 화면이 완전히 검게 되면 맵을 이동한다.
+    UFUNCTION()
+    void HandleLoadingCoverFinished();
+
+    // 중복 이동 요청을 막는다.
+    bool bLoadingTransition = false;
 };
