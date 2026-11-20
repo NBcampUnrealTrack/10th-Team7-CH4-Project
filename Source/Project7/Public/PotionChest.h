@@ -61,5 +61,7 @@ private:
     UA7GameInstance* GetA7GameInstance() const;
 
     // 저장 기록에 있는 상자를 열린 상태로 표시
-    void RestoreOpenedState();
+    void RestoreOpenedState(); 
+
+    //임시 저장 테스트
 };
