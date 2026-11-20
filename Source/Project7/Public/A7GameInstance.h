@@ -6,6 +6,18 @@
 #include "Engine/GameInstance.h"
 #include "A7GameInstance.generated.h"
 
+UENUM(BlueprintType)
+enum class EA7PotionRestoreReason : uint8
+{
+    None UMETA(DisplayName = "None"),
+    NewGame UMETA(DisplayName = "New Game"),
+    ContinueGame UMETA(DisplayName = "Continue Game"),
+    SanctuaryRespawn UMETA(DisplayName = "Sanctuary Respawn"),
+    LevelTravel UMETA(DisplayName = "Level Travel")
+};
+
+class APawn;
+
 /**
  * 
  */
@@ -66,6 +78,24 @@ public:
     UFUNCTION(BlueprintCallable, Category = "A7|Save|Player")
     bool RestoreSavedPlayerTransform();
 
+    // 저장된 현재 체력을 플레이어에게 적용
+    UFUNCTION(BlueprintCallable, Category = "A7|Save|Health")
+    bool RestoreSavedPlayerHealth();
+
+    // 현재 플레이어에게 저장된 체력을 적용해야 하는지
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Health")
+    bool bPendingHealthRestore = false;
+
+    // 저장된 체력 정보
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Health")
+    bool bHasSavedHealth = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Health")
+    float SavedCurrentHP = 0.0f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Health")
+    float SavedMaxHP = 0.0f;
+
     // 저장된 게임 이어하기
     // 저장 데이터를 읽고 저장된 레벨로 이동하는 기능
     UFUNCTION(BlueprintCallable, Category = "A7|Save")
@@ -74,6 +104,10 @@ public:
     // 이어하기로 레벨을 연 뒤 위치 복원이 필요한지 확인
     UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Player")
     bool bPendingContinueRestore = false;
+
+    // 이어하기로 불러온 몬스터 상태를 적용해야 하는지
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Monster|Save")
+    bool bPendingMonsterRestore = false;
 
     // 사망 후 성소에 도착하면 자동 저장해야 하는지 확인
     UPROPERTY(BlueprintReadOnly, Category = "A7|Respawn")
@@ -169,6 +203,39 @@ public:
     UFUNCTION(BlueprintCallable, Category = "A7|FieldGuide|Save")
     void RememberMonsterKillCount(FName EntryID, int32 KillCount);
 
+    // 스테이지 이름과 몬스터 ID를 조합하여
+    // 스테이지별 고유 몬스터 ID 생성
+    UFUNCTION(BlueprintPure, Category = "A7|Monster|Save")
+    FName MakeStageMonsterID(
+        FName StageID,
+        FName MonsterID
+    ) const;
+
+    // 현재 스테이지에서 죽은 몬스터 ID 기록
+    UFUNCTION(BlueprintCallable, Category = "A7|Monster|Save")
+    void RememberDeadMonster(FName MonsterID);
+
+    // 현재 스테이지에서 해당 몬스터가 죽었는지 확인
+    UFUNCTION(BlueprintPure, Category = "A7|Monster|Save")
+    bool IsMonsterDead(FName MonsterID) const;
+
+    // 현재 스테이지의 사망 기록 초기화
+    // 일반적인 스테이지 재입장에 사용
+    UFUNCTION(BlueprintCallable, Category = "A7|Monster|Save")
+    void ClearDeadMonsterRecords();
+
+    // 성소에서 일반 포탈로 스테이지에 입장할 때 호출
+    UFUNCTION(BlueprintCallable, Category = "A7|Monster|Travel")
+    bool PrepareMonstersForNormalStageEntry();
+
+    // 이어하기 몬스터 상태 복원이 완료되었을 때 호출
+    UFUNCTION(BlueprintCallable, Category = "A7|Monster|Save")
+    bool CompleteMonsterRestore();
+
+    // 현재 플레이 중 죽은 몬스터 ID 목록
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Monster|Save")
+    TArray<FName> CurrentDeadMonsterIDs;
+
     // 저장 대상으로 보관 중인 도감 등록 ID
     UPROPERTY(BlueprintReadOnly, Category = "A7|FieldGuide|Save")
     TArray<FName> SavedGuideEntries;
@@ -197,8 +264,125 @@ public:
     UPROPERTY(BlueprintReadOnly, Category = "A7|Save|Player")
     FRotator SavedControlRotation = FRotator::ZeroRotator;
 
-private:
+    // 획득한 최대 포션 보유량 (0~6)
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Potion")
+    int32 SavedPotionCapacity = 0;
 
+    // 현재 남은 포션 개수
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Potion")
+    int32 SavedPotionRemaining = 0;
+
+    // 이미 개봉한 포션 상자 ID
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Potion")
+    TArray<FName> OpenedPotionChestIDs;
+
+    // 포션 개수 기록
+    UFUNCTION(BlueprintCallable, Category = "A7|Potion")
+    void SetPotionSaveData(int32 NewCapacity, int32 NewRemaining);
+
+    // 플레이어의 현재 포션 정보를 GameInstance에 기록
+    UFUNCTION(BlueprintCallable, Category = "A7|Potion")
+    void CapturePotionData(class UPotionComponent* PotionComponent);
+
+    // 개봉한 상자 ID 기록
+    UFUNCTION(BlueprintCallable, Category = "A7|Potion")
+    void RememberOpenedPotionChest(FName ChestID);
+
+    // 이미 개봉한 상자인지 확인
+    UFUNCTION(BlueprintPure, Category = "A7|Potion")
+    bool IsPotionChestOpened(FName ChestID) const;
+
+    // 포션 상자 ID가 사용 가능한지 확인
+    UFUNCTION(BlueprintPure, Category = "A7|Potion")
+    bool IsValidPotionChestID(FName ChestID) const;
+
+    // 포션 상자를 처음 개봉하는 경우에만 ID 등록
+    // 최초 등록 성공: true
+    // 잘못된 ID 또는 이미 등록된 상자: false
+    UFUNCTION(BlueprintCallable, Category = "A7|Potion")
+    bool TryRegisterPotionChest(FName ChestID);
+
+    // 포션 상자 ID가 허용된 6개 중 하나인지 확인
+    UFUNCTION(BlueprintPure, Category = "A7|Potion")
+    bool IsAllowedPotionChestID(FName ChestID) const;
+
+    // GameInstance에 저장된 최대 포션 보유량
+    UFUNCTION(BlueprintPure, Category = "A7|Potion")
+    int32 GetSavedPotionCapacity() const;
+
+    // GameInstance에 저장된 현재 포션 개수
+    UFUNCTION(BlueprintPure, Category = "A7|Potion")
+    int32 GetSavedPotionRemaining() const;
+
+    // 저장된 포션 상자 개봉 개수
+    UFUNCTION(BlueprintPure, Category = "A7|Potion")
+    int32 GetOpenedPotionChestCount() const;
+
+    // 포션 저장 및 복원 상태를 Output Log에 출력
+    UFUNCTION(BlueprintCallable, Category = "A7|Potion|Debug")
+    void PrintPotionSaveStatus() const;
+
+    // 저장된 포션 상자 ID가 모두 허용된 ID인지 검사
+    // 모든 ID가 정상이라면 true 반환
+    UFUNCTION(BlueprintCallable, Category = "A7|Potion|Debug")
+    bool ValidateSavedPotionChestIDs() const;
+
+    // 현재 캐릭터에 저장된 포션 상태가 적용되었는지 확인
+    UPROPERTY(Transient, BlueprintReadOnly, Category = "A7|Potion")
+    bool bPotionStateRestoredToPlayer = false;
+
+    // 포션 복원이 완료된 캐릭터를 기억
+    // 캐릭터가 파괴되면 자동으로 유효하지 않게 됨
+    TWeakObjectPtr<APawn> PotionRestoredPawn;
+
+    // 현재 플레이어가 포션 복원이 완료된 캐릭터인지 확인
+    UFUNCTION(BlueprintPure, Category = "A7|Potion")
+    bool IsPotionStateRestoredForCurrentPlayer() const;
+
+    // 현재 플레이어에게 저장된 포션 상태를 복원해야 하는지 확인
+    UFUNCTION(BlueprintPure, Category = "A7|Potion")
+    bool NeedsPotionRestoreForCurrentPlayer() const;
+
+    // 실제 포션 복원 성공 후 완료 상태 기록
+    // 복원 대기 상태가 아니면 실패
+    bool MarkPotionRestoreCompleted();
+
+    // 저장된 포션 데이터를 현재 플레이어에게 적용
+    // 실제 복원에 성공한 경우에만 완료 상태 기록
+    bool RestorePotionStateToCurrentPlayer();
+
+    // 일반 레벨 이동 전 포션 상태 보존 및 복원 예약
+    UFUNCTION(BlueprintCallable, Category = "A7|Potion")
+    bool PreparePotionForLevelTravel();
+
+    // 일반 레벨 이동 취소 시 포션 복원 대기 상태 복구
+    UFUNCTION(BlueprintCallable, Category = "A7|Potion")
+    bool CancelPotionLevelTravel();
+
+    // 저장된 포션 상태를 캐릭터에 적용해야 하는지 표시
+    UPROPERTY(Transient, BlueprintReadOnly, Category = "A7|Potion")
+    bool bPendingPotionRestore = false;
+
+    // 포션 복원 요청이 발생한 이유
+    UPROPERTY(BlueprintReadOnly, Category = "A7|Potion")
+    EA7PotionRestoreReason PotionRestoreReason =
+        EA7PotionRestoreReason::None;
+
+    // 저장된 도감 ID를 기준으로 스탯 보너스 합계를 계산한다.
+    // 실제 스탯을 변경하지 않고 계산 결과만 반환한다.
+    bool CalculateSavedGuideStatBonuses(
+        const class UA7FieldGuideComponent* FieldGuide,
+        float& OutBonusMaxHP,
+        float& OutBonusAttack,
+        float& OutBonusDefense
+    ) const;
+
+    // 새로 생성된 플레이어에게 저장된 도감 보너스 복원
+    // 성공 또는 이미 복원 완료: true
+    // 필요한 컴포넌트가 없거나 안전하게 적용할 수 없으면 false
+    bool RestoreSavedGuideStatBonuses();
+
+private:
     // 저장 슬롯 이름
     FString SaveSlotName = TEXT("Project7_ContinueTest");
 

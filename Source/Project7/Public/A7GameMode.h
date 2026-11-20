@@ -190,6 +190,9 @@ public:
     UFUNCTION(BlueprintCallable, Category = "A7|Respawn")
     void CancelPlayerRespawn(AController* PlayerController);
 
+    // 이어하기 복원이 남아 있을 때 기존 재시도 타이머 시작
+    void StartPendingContinueRestore();
+
 protected:
 
     virtual void BeginPlay() override;
@@ -218,9 +221,52 @@ protected:
     // 위치 복원 재시도 타이머
     FTimerHandle ContinueRestoreTimerHandle;
 
+    // 일반 맵 이동 후 도감 데이터 복원
+    void TryRestoreFieldGuide();
+
+    // 도감 복원 재시도 타이머
+    FTimerHandle FieldGuideRestoreTimerHandle;
+
+    // 도감 복원 시도 횟수
+    int32 FieldGuideRestoreAttemptCount = 0;
+
+    // 최대 100회 재시도
+    static constexpr int32 MaxFieldGuideRestoreAttempts = 100;
+
+    // 현재 Pawn에 도감 복원이 완료되었는지 기록
+    TWeakObjectPtr<APawn> FieldGuideRestoredPawn;
+
     // 위치 복원 시도 횟수
     int32 ContinueRestoreAttemptCount = 0;
 
     // 최대 복원 시도 횟수
     static constexpr int32 MaxContinueRestoreAttempts = 100;
+
+    // 포션 자동 복원 재시도 함수
+    void TryRestorePlayerPotion();
+
+    // 성소에서 포션을 최대 수량까지 충전
+    bool TryRefillPotionAtSanctuary();
+
+    // 포션 자동 복원 타이머
+    FTimerHandle PotionRestoreTimerHandle;
+
+    // 포션 복원 시도 횟수
+    int32 PotionRestoreAttemptCount = 0;
+
+    // 포션 복원 최대 시도 횟수
+    static constexpr int32 MaxPotionRestoreAttempts = 100;
+
+    // 실제 플레이어의 체력과 포션 상태 출력
+    void LogContinuePlayerStatus(const TCHAR* CheckPoint);
+
+    // 이어하기 1초 후 상태 확인
+    void CheckContinueStatusAfterOneSecond();
+
+    // 이어하기 3초 후 상태 확인
+    void CheckContinueStatusAfterThreeSeconds();
+
+    // 진단용 타이머
+    FTimerHandle ContinueHealthPotionDebugTimer1;
+    FTimerHandle ContinueHealthPotionDebugTimer3;
 };

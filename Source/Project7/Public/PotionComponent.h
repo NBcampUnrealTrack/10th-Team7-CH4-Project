@@ -54,6 +54,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Potion")
 	void RefillPotions();
 
+	// 저장된 포션 최대 보유량과 남은 수량 복원
+	UFUNCTION(BlueprintCallable, Category = "Potion")
+	void RestorePotionState(int32 NewCapacity, int32 NewRemaining);
+
 	UFUNCTION(BlueprintPure, Category = "Potion") int32 GetRemaining() const { return Remaining; }
 	UFUNCTION(BlueprintPure, Category = "Potion") int32 GetCapacity() const { return Capacity; }
 
@@ -66,11 +70,11 @@ protected:
 
 	// 시작 시 최대 보유 개수
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Potion", meta = (ClampMin = "0", ClampMax = "6"))
-	int32 Capacity = 3;
+	int32 Capacity = 0;
 
 	// 시작 시 보유 개수
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Potion", meta = (ClampMin = "0", ClampMax = "6"))
-	int32 StartCount = 3;
+	int32 StartCount = 0;
 
 	// HUD 슬롯 수 (BasicHUDWidget 이 6칸)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Potion", meta = (ClampMin = "1"))

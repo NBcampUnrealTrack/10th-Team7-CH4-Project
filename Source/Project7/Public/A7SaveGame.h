@@ -79,4 +79,34 @@ public:
     // 저장 당시 카메라가 바라보던 방향
     UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Player")
     FRotator SavedControlRotation = FRotator::ZeroRotator;
+
+   // 상자를 통해 획득한 최대 포션 보유량 (0~6)
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Potion")
+    int32 SavedPotionCapacity = 0;
+
+    // 저장 당시 남아 있던 포션 개수
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Potion")
+    int32 SavedPotionRemaining = 0;
+
+    // 이미 개봉한 포션 상자의 고유 ID 목록
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Potion")
+    TArray<FName> OpenedPotionChestIDs;
+
+    // 저장 당시 플레이어 체력 정보가 있는지
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Health")
+    bool bHasSavedHealth = false;
+
+    // 저장 당시 플레이어의 현재 체력
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Health")
+    float SavedCurrentHP = 0.0f;
+
+    // 저장 당시 플레이어의 최대 체력 (검증용)
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Health")
+    float SavedMaxHP = 0.0f;
+
+    // 마지막 저장 시점에 죽어 있던 몬스터의 고유 ID 목록
+    // 일반 이어하기에서만 사용
+    // 성소 방문 후 스테이지 재입장 시에는 적용하지 않음
+    UPROPERTY(BlueprintReadWrite, Category = "A7|Save|Monster")
+    TArray<FName> SavedDeadMonsterIDs;
 };

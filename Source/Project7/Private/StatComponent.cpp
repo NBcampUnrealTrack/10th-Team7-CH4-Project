@@ -6,6 +6,12 @@ UStatComponent::UStatComponent()
 	PrimaryComponentTick.bCanEverTick = false;
 }
 
+namespace
+{
+	// 1/5 * 100 = 19.9999.. 같은 소수 오차로 단계를 놓치지 않도록
+	constexpr float GuideProgressTolerance = 0.01f;
+}
+
 UPlayerHealthComponent* UStatComponent::GetHealth() const
 {
 	return GetOwner() ? GetOwner()->FindComponentByClass<UPlayerHealthComponent>() : nullptr;
@@ -40,7 +46,7 @@ void UStatComponent::UpdateGuideProgress(float ProgressPercent, bool bNotify)
 			continue;   // 이미 받은 단계
 		}
 
-		if (ProgressPercent >= GuideBonuses[Index].RequiredProgress)
+		if (ProgressPercent + GuideProgressTolerance >= GuideBonuses[Index].RequiredProgress)
 		{
 			UnlockedGuideBonuses.Add(Index);
 			bAnyNew = true;
@@ -60,6 +66,55 @@ void UStatComponent::UpdateGuideProgress(float ProgressPercent, bool bNotify)
 	}
 }
 
+void UStatComponent::RebuildGuideProgress(float ProgressPercent)
+{
+	UnlockedGuideBonuses.Reset();
+	for (int32 Index = 0; Index < GuideBonuses.Num(); ++Index)
+	{
+		if (ProgressPercent + GuideProgressTolerance >= GuideBonuses[Index].RequiredProgress)
+		{
+			UnlockedGuideBonuses.Add(Index);
+		}
+	}
+	RecalculateBonuses();
+}
+
+bool UStatComponent::IsGuideSkillUpgradeUnlocked(EGuideSkillUpgrade Upgrade) const
+{
+	if (Upgrade == EGuideSkillUpgrade::None)
+	{
+		return false;
+	}
+	for (const int32 Index : UnlockedGuideBonuses)
+	{
+		if (!GuideBonuses.IsValidIndex(Index))
+		{
+			continue;
+		}
+		const EGuideSkillUpgrade StepUpgrade = GuideBonuses[Index].SkillUpgrade;
+		// All 단계는 스킬 1, 2 모두 강화로 취급
+		if (StepUpgrade == Upgrade || (StepUpgrade == EGuideSkillUpgrade::All && Upgrade != EGuideSkillUpgrade::None))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void UStatComponent::GetGuidePercentBonuses(float& OutMaxHPPercent, float& OutAttackPercent, float& OutDefensePercent) const
+{
+	OutMaxHPPercent = OutAttackPercent = OutDefensePercent = 0.0f;
+	for (const int32 Index : UnlockedGuideBonuses)
+	{
+		if (GuideBonuses.IsValidIndex(Index))
+		{
+			OutMaxHPPercent += GuideBonuses[Index].MaxHPPercent;
+			OutAttackPercent += GuideBonuses[Index].AttackPercent;
+			OutDefensePercent += GuideBonuses[Index].DefensePercent;
+		}
+	}
+}
+
 void UStatComponent::AddExtraBonus(float AddMaxHP, float AddAttack, float AddDefense)
 {
 	ExtraMaxHP += AddMaxHP;
@@ -69,11 +124,28 @@ void UStatComponent::AddExtraBonus(float AddMaxHP, float AddAttack, float AddDef
 	RecalculateBonuses();
 }
 
+void UStatComponent::SetFieldGuideBonuses(float NewMaxHP, float NewAttack, float NewDefense)
+{
+	FieldGuideMaxHP = NewMaxHP;
+	FieldGuideAttack = NewAttack;
+	FieldGuideDefense = NewDefense;
+
+	// 합계를 처음부터 다시 계산하므로 같은 값으로 여러 번 불러도 결과가 같다
+	RecalculateBonuses();
+}
+
+void UStatComponent::GetFieldGuideBonuses(float& OutMaxHP, float& OutAttack, float& OutDefense) const
+{
+	OutMaxHP = FieldGuideMaxHP;
+	OutAttack = FieldGuideAttack;
+	OutDefense = FieldGuideDefense;
+}
+
 void UStatComponent::RecalculateBonuses()
 {
-	BonusMaxHP = ExtraMaxHP;
-	BonusAttack = ExtraAttack;
-	BonusDefense = ExtraDefense;
+	BonusMaxHP = ExtraMaxHP + FieldGuideMaxHP;
+	BonusAttack = ExtraAttack + FieldGuideAttack;
+	BonusDefense = ExtraDefense + FieldGuideDefense;
 
 	for (const int32 Index : UnlockedGuideBonuses)
 	{
@@ -85,8 +157,19 @@ void UStatComponent::RecalculateBonuses()
 		}
 	}
 
+	// % 보너스는 "기본값" 기준 (다른 보너스에 복리로 붙지 않음)
+	float HPPercent = 0.0f, AttackPercent = 0.0f, DefensePercent = 0.0f;
+	GetGuidePercentBonuses(HPPercent, AttackPercent, DefensePercent);
+
+	UPlayerHealthComponent* Health = GetHealth();
+	const float BaseMaxHP = Health ? (Health->GetBaseMaxHP() > 0.0f ? Health->GetBaseMaxHP() : Health->GetMaxHP()) : 0.0f;
+
+	BonusMaxHP += BaseMaxHP * HPPercent * 0.01f;
+	BonusAttack += BaseAttack * AttackPercent * 0.01f;
+	BonusDefense += BaseDefense * DefensePercent * 0.01f;
+
 	// 최대체력은 Health 컴포넌트가 관리 -> 보너스만 전달
-	if (UPlayerHealthComponent* Health = GetHealth())
+	if (Health)
 	{
 		Health->SetBonusMaxHP(BonusMaxHP);
 	}

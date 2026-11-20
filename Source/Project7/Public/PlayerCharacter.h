@@ -39,6 +39,9 @@ public:
 	virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent,
 		AController* EventInstigator, AActor* DamageCauser) override;
 
+	// 맵 밖으로 떨어졌을 때 (기본 동작은 캐릭터 삭제 -> 대신 사망 + 리스폰)
+	virtual void FellOutOfWorld(const UDamageType& DmgType) override;
+
 	/* ================= 이벤트 ================= */
 
 	UPROPERTY(BlueprintAssignable, Category = "Character|Events")
@@ -71,6 +74,13 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Character|State")
 	bool IsSprinting() const { return bIsSprinting; }
+
+	// 평타 또는 스킬 사용 중
+	UFUNCTION(BlueprintPure, Category = "Character|State")
+	bool IsAttackingState() const
+	{
+		return CharacterState == ECharacterState::Attacking || CharacterState == ECharacterState::UsingSkill;
+	}
 
 	/* ================= 컴포넌트 접근 ================= */
 
@@ -115,6 +125,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Character|Respawn")
 	void Revive(const FTransform& RespawnTransform);
 
+	// 저장 파일을 불러온 뒤 호출: 현재 도감 진행률로 스탯 단계 / 스킬 강화를 처음부터 다시 맞춘다 (알림 없음)
+	UFUNCTION(BlueprintCallable, Category = "Character|FieldGuide")
+	void SyncGuideProgress();
+
 	/* ================= 블루프린트에서 구현할 연출 이벤트 ================= */
 
 	// 적 타격 순간 (타격 이펙트, 효과음, 데미지 숫자)
@@ -155,6 +169,16 @@ protected:
 	void ReturnToIdle();
 	void UpdateMovementSpeed(float DeltaTime);
 
+	// 벽에 붙어 카메라가 캐릭터 안으로 들어가면 카메라를 머리 위로 올린다
+	void UpdateCameraCollision(float DeltaTime);
+
+	// 도감 진행률 단계의 스킬 강화를 전투 컴포넌트에 반영
+	void ApplyGuideSkillUpgrades(bool bNotify);
+
+	// 회피 이동 (경사면에서도 땅에 붙어서 이동)
+	void StartDodgeDash(const FVector& Direction, float Speed, float Duration);
+	void StopDodgeDash();
+
 	// 입력 매핑 등록 + 카메라 상하 각도 제한 (로컬 플레이어 컨트롤러 설정)
 	void SetupLocalPlayerSettings();
 
@@ -166,6 +190,7 @@ protected:
 
 	void ApplyPendingPotion();
 	void ApplyPendingInteraction();
+	void InteractNow(AActor* Target);
 
 	// 도감 연동
 	void BindFieldGuide();
@@ -269,6 +294,23 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement", meta = (ClampMin = "0.0"))
 	float DrinkingMoveSpeed = 150.0f;
 
+	// 평타 중 이동 허용 (애니메이션 BP 에서 공격 몽타주를 상체 슬롯으로 재생해야 다리가 자연스럽다)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack")
+	bool bCanMoveWhileAttacking = true;
+
+	// 스킬 중 이동 허용
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack")
+	bool bCanMoveWhileUsingSkill = true;
+
+	// 공격 중 이동 속도 = JogSpeed x 이 값
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float AttackMoveSpeedScale = 0.6f;
+
+	// true: 공격 중에는 이동해도 몸이 공격(조준) 방향을 유지한다 (옆걸음/뒷걸음)
+	// false: 공격 중에도 이동 방향으로 몸이 돈다
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack")
+	bool bKeepFacingWhileAttacking = true;
+
 	/* ================= 카메라 ================= */
 
 	// 카메라 상하 각도 제한 (아래로 / 위로)
@@ -282,6 +324,14 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Camera")
 	TSubclassOf<UCameraShakeBase> DamagedCameraShake;
 
+	// 벽에 붙어서 카메라가 캐릭터 쪽으로 당겨질 때, 최대 이만큼 카메라를 위로 올린다 (cm, 0 = 끄기)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Camera", meta = (ClampMin = "0.0"))
+	float CameraWallRaise = 70.0f;
+
+	// 카메라가 캐릭터 머리에 이 거리(cm)보다 가까우면 캐릭터 모습을 잠깐 숨긴다 (속이 보이는 현상 방지, 0 = 끄기)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Camera", meta = (ClampMin = "0.0"))
+	float CameraHideCharacterDistance = 25.0f;
+
 	/* ================= 회피 ================= */
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge")
@@ -289,11 +339,16 @@ protected:
 
 	// 회피 시작부터 무적 시간 (몽타주에 Invincible 노티파이를 쓰면 0 으로)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0"))
-	float DodgeInvincibleTime = 0.35f;
+	float DodgeInvincibleTime = 0.4f;
 
-	// 회피 애니메이션에 루트모션이 없으면 이 힘으로 밀어준다 (루트모션 있으면 0)
+	// 회피 이동 속도 (cm/s). 회피 애니메이션에 루트모션이 있으면 0 으로 (애니메이션이 직접 이동)
+	// 땅을 따라 이동하므로 경사면에서도 공중에 뜨지 않는다.
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0"))
-	float DodgeLaunchStrength = 0.0f;
+	float DodgeDashSpeed = 900.0f;
+
+	// 회피 이동 시간 (초). 이동 거리 = 속도 x 시간. 몽타주가 없으면 이 시간이 회피 동작 시간
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.05"))
+	float DodgeDashDuration = 0.35f;
 
 	/* ================= 피격 / 사망 ================= */
 
@@ -354,6 +409,9 @@ private:
 	// 마지막 이동 입력의 월드 방향 (공격 중엔 이동이 막혀도 방향은 기억해서, 다음 콤보를 그쪽으로 휘두른다)
 	FVector CachedMoveInput = FVector::ZeroVector;
 
+	// BP 에 설정된 "이동 방향으로 회전" 원래 값 (공격이 끝나면 되돌린다)
+	bool bDefaultOrientToMovement = true;
+
 	// 질주
 	bool bWantsSprint = false;
 	bool bIsSprinting = false;
@@ -366,6 +424,15 @@ private:
 	bool bCelebratePending = false;
 
 	FTimerHandle DodgeInvincibleTimerHandle;
+	FTimerHandle DodgeEndTimerHandle;
+
+	// 회피 이동 (RootMotionSource) 번호, 0 = 없음
+	uint16 DodgeRootMotionID = 0;
+
+	// 카메라 벽 보정 (현재 올라간 높이 / 스프링암 기본 TargetOffset)
+	float CurrentCameraRaise = 0.0f;
+	FVector BaseCameraTargetOffset = FVector::ZeroVector;
+	bool bMeshHiddenByCamera = false;
 	FTimerHandle HitInvincibleTimerHandle;
 	FTimerHandle RespawnTimerHandle;
 };

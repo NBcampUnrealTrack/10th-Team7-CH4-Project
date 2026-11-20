@@ -3,6 +3,7 @@
 
 #include "A7GameInstance.h"
 #include "A7SaveGame.h"
+#include "A7GameMode.h"
 #include "Kismet/GameplayStatics.h"
 #include "Engine/Engine.h"
 #include "A7FieldGuideComponent.h"
@@ -10,6 +11,11 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "PotionComponent.h"
+#include "PotionChest.h"
+#include "PlayerHealthComponent.h"
+#include "StatComponent.h"
+
 
 void UA7GameInstance::StartNewGame()
 {
@@ -30,6 +36,25 @@ void UA7GameInstance::StartNewGame()
 
     SavedGuideEntries.Empty();
     SavedMonsterKillCounts.Empty();
+    CurrentDeadMonsterIDs.Empty();
+    bPendingMonsterRestore = false;
+
+    // 새 게임 시작 시 포션 기록 초기화
+    SavedPotionCapacity = 0;
+    SavedPotionRemaining = 0;
+    OpenedPotionChestIDs.Empty();
+
+    // 새 게임에서는 이전 체력 저장 정보를 사용하지 않음
+    bHasSavedHealth = false;
+    SavedCurrentHP = 0.0f;
+    SavedMaxHP = 0.0f;
+    bPendingHealthRestore = false;
+
+    bPotionStateRestoredToPlayer = false;
+    PotionRestoredPawn.Reset();
+    bPendingPotionRestore = true;
+
+    PotionRestoreReason = EA7PotionRestoreReason::NewGame;
 
     UE_LOG(LogTemp,Warning,TEXT("[A7] New Game Started"));
 
@@ -189,6 +214,53 @@ void UA7GameInstance::SetStageBProgress(float NewProgress)
 
 bool UA7GameInstance::SaveGameData()
 {
+    // 저장 직전 현재 플레이어의 포션 수량을 확인한다.
+    // 복원 대기 중인 캐릭터의 초기값으로 저장 데이터를 덮어쓰지 않는다.
+
+    if (UWorld* World = GetWorld())
+    {
+        if (APawn* PlayerPawn = UGameplayStatics::GetPlayerPawn(World, 0))
+        {
+            if (UPotionComponent* Potion =
+                PlayerPawn->FindComponentByClass<UPotionComponent>())
+            {
+                if (!bPendingPotionRestore &&
+                    !bPendingContinueRestore &&
+                    !bPendingSanctuaryAutoSave)
+                {
+                    CapturePotionData(Potion);
+
+                    UE_LOG(
+                        LogTemp,
+                        Warning,
+                        TEXT("[A7 Potion] Save Captured Current Potion: %d / %d"),
+                        Potion->GetRemaining(),
+                        Potion->GetCapacity()
+                    );
+                }
+                else
+                {
+                    UE_LOG(
+                        LogTemp,
+                        Warning,
+                        TEXT("[A7 Potion] Save Capture Skipped: Restore Or Respawn Pending")
+                    );
+                }
+            }
+        }
+    }
+
+    // 저장 전 포션 상자 ID 검사
+    // 잘못된 ID가 있어도 다른 게임 데이터 저장은 유지
+    if (!ValidateSavedPotionChestIDs())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Saving With Invalid Chest IDs")
+        );
+    }
+
     UA7SaveGame* SaveObject = Cast<UA7SaveGame>(
         UGameplayStatics::CreateSaveGameObject(
             UA7SaveGame::StaticClass()
@@ -231,6 +303,20 @@ bool UA7GameInstance::SaveGameData()
     SaveObject->MonsterGuideKillCounts =
         SavedMonsterKillCounts;
 
+    // 현재 죽어 있는 몬스터 목록을 저장 파일에 기록
+    SaveObject->SavedDeadMonsterIDs = CurrentDeadMonsterIDs;
+
+    // 포션 상태 저장
+    SaveObject->SavedPotionCapacity =
+        SavedPotionCapacity;
+
+    SaveObject->SavedPotionRemaining =
+        SavedPotionRemaining;
+
+    // 개봉한 포션 상자 ID 저장
+    SaveObject->OpenedPotionChestIDs =
+        OpenedPotionChestIDs;
+
     // 플레이어 위치와 방향 저장
     UWorld* World = GetWorld();
 
@@ -243,6 +329,24 @@ bool UA7GameInstance::SaveGameData()
 
         if (IsValid(PlayerPawn))
         {
+            // 플레이어의 현재 체력 저장
+            if (UPlayerHealthComponent* Health =
+                PlayerPawn->FindComponentByClass<UPlayerHealthComponent>())
+            {
+                SaveObject->SavedCurrentHP = Health->GetCurrentHP();
+                SaveObject->SavedMaxHP = Health->GetMaxHP();
+                SaveObject->bHasSavedHealth = true;
+
+                UE_LOG(LogTemp, Warning,
+                    TEXT("[A7 Health] Saved: %.1f / %.1f"),
+                    SaveObject->SavedCurrentHP,
+                    SaveObject->SavedMaxHP);
+            }
+            else
+            {
+                UE_LOG(LogTemp, Warning, TEXT("[A7 Health] Health Component Not Found"));
+            }
+
             SaveObject->SavedLevelName =
                 UGameplayStatics::GetCurrentLevelName(World, true);
 
@@ -292,6 +396,11 @@ bool UA7GameInstance::SaveGameData()
 
             return false;
         }
+
+   // 성공적으로 저장할 데이터의 체력 상태를 GameInstance에도 보관
+   bHasSavedHealth = SaveObject->bHasSavedHealth;
+   SavedCurrentHP = SaveObject->SavedCurrentHP;
+   SavedMaxHP = SaveObject->SavedMaxHP;
 
     // 저장 파일에 기록
     const bool bSuccess =
@@ -444,6 +553,62 @@ bool UA7GameInstance::LoadGameData()
     SavedMonsterKillCounts =
         SaveObject->MonsterGuideKillCounts;
 
+    // 마지막 저장 시점의 몬스터 사망 목록 복원
+    CurrentDeadMonsterIDs = SaveObject->SavedDeadMonsterIDs;
+
+    // 저장된 포션 개수 복원
+    SetPotionSaveData(
+        SaveObject->SavedPotionCapacity,
+        SaveObject->SavedPotionRemaining
+    );
+
+    // 저장 데이터는 읽었지만// 저장된 포션 데이터를 실제 캐릭터에 적용해야 함
+    bPendingPotionRestore = true;
+
+    PotionRestoreReason = EA7PotionRestoreReason::ContinueGame;
+
+    // 실제 캐릭터에는 아직 복원되지 않은 상태
+    bPotionStateRestoredToPlayer = false;
+
+    PotionRestoredPawn.Reset();
+
+    // 개봉한 포션 상자 기록 복원
+    OpenedPotionChestIDs =
+        SaveObject->OpenedPotionChestIDs;
+
+    // 저장된 체력 데이터 불러오기
+    bHasSavedHealth = SaveObject->bHasSavedHealth;
+    SavedCurrentHP = SaveObject->SavedCurrentHP;
+    SavedMaxHP = SaveObject->SavedMaxHP;
+
+    // 체력 정보가 있는 저장 파일에서만 복원 예약
+    bPendingHealthRestore = bHasSavedHealth;
+
+    // 현재 레벨에 존재하는 모든 포션 상자 상태 갱신
+    if (UWorld* CurrentWorld = GetWorld())
+    {
+        for (TActorIterator<APotionChest> It(CurrentWorld); It; ++It)
+        {
+            APotionChest* Chest = *It;
+
+            if (IsValid(Chest))
+            {
+                Chest->RefreshChestFromSave();
+            }
+        }
+    }
+
+    // 불러온 포션 상자 ID 검사
+    // 검사 실패 시에도 저장 데이터는 변경하지 않음
+    if (!ValidateSavedPotionChestIDs())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Loaded Chest IDs Contain Invalid Data")
+        );
+    }
+
     // 저장된 플레이어 위치 정보 불러오기
     bHasSavedPlayerTransform =
         SaveObject->bHasSavedPlayerTransform;
@@ -595,7 +760,14 @@ void UA7GameInstance::CaptureFieldGuideData(UA7FieldGuideComponent* FieldGuideCo
 
     for (const FName& EntryID : CurrentEntries)
     {
-        RememberGuideEntry(EntryID);
+        if (EntryID.IsNone())
+        {
+            continue;
+        }
+
+        // 도감 저장 기록만 누적한다.
+        // 실제 스탯 보너스 지급 기록은 변경하지 않는다.
+        SavedGuideEntries.AddUnique(EntryID);
     }
 
     // 몬스터 처치 기록도 기존 횟수와 비교해 병합
@@ -619,20 +791,45 @@ void UA7GameInstance::CaptureFieldGuideData(UA7FieldGuideComponent* FieldGuideCo
     );
 }
 
-void UA7GameInstance::ApplyFieldGuideData(UA7FieldGuideComponent* FieldGuideComponent)
+void UA7GameInstance::ApplyFieldGuideData(
+    UA7FieldGuideComponent* FieldGuideComponent)
 {
     if (!IsValid(FieldGuideComponent))
     {
-        UE_LOG(LogTemp, Warning, TEXT("[A7] ApplyFieldGuideData: Invalid Component"));
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7] ApplyFieldGuideData: Invalid Component")
+        );
+
         return;
     }
 
+    // 저장된 도감 등록 목록과 몬스터 기록 복원
     FieldGuideComponent->RestoreGuideData(
         SavedGuideEntries,
         SavedMonsterKillCounts
     );
 
-    UE_LOG(LogTemp, Log, TEXT("[A7] FieldGuide Data Applied"));
+    // 현재 조종 중인 플레이어의 도감 컴포넌트라면
+    // 저장된 도감 보너스도 함께 복원한다.
+    UWorld* World = GetWorld();
+
+    APawn* CurrentPawn = World
+        ? UGameplayStatics::GetPlayerPawn(World, 0)
+        : nullptr;
+
+    if (IsValid(CurrentPawn) &&
+        FieldGuideComponent->GetOwner() == CurrentPawn)
+    {
+        RestoreSavedGuideStatBonuses();
+    }
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[A7] FieldGuide Data Applied")
+    );
 }
 
 void UA7GameInstance::RememberGuideEntry(FName EntryID)
@@ -642,7 +839,8 @@ void UA7GameInstance::RememberGuideEntry(FName EntryID)
         return;
     }
 
-    // 기존 기록은 유지하고 새로운 ID만 추가
+    // 도감 등록 ID만 보관한다.
+    // 스탯 보너스 지급은 FieldGuideComponent가 담당한다.
     SavedGuideEntries.AddUnique(EntryID);
 
     UE_LOG(
@@ -676,6 +874,107 @@ void UA7GameInstance::RememberMonsterKillCount(FName EntryID,int32 KillCount)
         *EntryID.ToString(),
         SavedCount
     );
+}
+
+FName UA7GameInstance::MakeStageMonsterID(FName StageID, FName MonsterID) const
+{
+    // 잘못된 ID 확인
+    if (StageID.IsNone() || MonsterID.IsNone())
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 Monster] Invalid Stage Or Monster ID"));
+
+        return NAME_None;
+    }
+
+    // 스테이지와 몬스터 ID 조합
+    const FString CombinedID = FString::Printf(
+        TEXT("%s_%s"),
+        *StageID.ToString(),
+        *MonsterID.ToString()
+    );
+
+    return FName(*CombinedID);
+}
+
+// 몬스터 개체별 사망 기록
+void UA7GameInstance::RememberDeadMonster(FName MonsterID)
+{
+    if (MonsterID.IsNone())
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Invalid Monster ID"));
+        return;
+    }
+
+    CurrentDeadMonsterIDs.AddUnique(MonsterID);
+
+    UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Dead Monster Remembered: %s"),
+        *MonsterID.ToString());
+}
+
+bool UA7GameInstance::IsMonsterDead(FName MonsterID) const
+{
+    if (MonsterID.IsNone())
+    {
+        return false;
+    }
+
+    return CurrentDeadMonsterIDs.Contains(MonsterID);
+}
+
+void UA7GameInstance::ClearDeadMonsterRecords()
+{
+    CurrentDeadMonsterIDs.Empty();
+
+    // 일반 스테이지 초기화 시
+    // 이전 이어하기 몬스터 복원 예약도 취소
+    bPendingMonsterRestore = false;
+
+    UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Current Dead Monster Records Cleared"));
+}
+
+bool UA7GameInstance::PrepareMonstersForNormalStageEntry()
+{
+    // 이어하기 복원 중에는 초기화 금지
+    if (bPendingContinueRestore || bPendingMonsterRestore)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Normal Entry Rejected: Continue Pending"));
+
+        return false;
+    }
+
+    // 사망 후 성소 자동 저장이 진행 중이라면 초기화 금지
+    if (bPendingSanctuaryAutoSave)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Normal Entry Rejected: Sanctuary Save Pending"));
+
+        return false;
+    }
+
+    // 일반 스테이지 입장에서는 몬스터 사망 기록만 초기화
+    ClearDeadMonsterRecords();
+
+    UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Normal Stage Entry Prepared"));
+
+    return true;
+}
+
+bool UA7GameInstance::CompleteMonsterRestore()
+{
+    // 몬스터 복원 요청이 없는 경우
+    if (!bPendingMonsterRestore)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] No Pending Monster Restore"));
+
+        return false;
+    }
+
+    // 몬스터 복원 완료 상태로 변경
+    bPendingMonsterRestore = false;
+
+    UE_LOG(LogTemp, Warning, TEXT("[A7 Monster] Monster Restore Completed"));
+
+    return true;
 }
 
 bool UA7GameInstance::RestoreSavedPlayerTransform()
@@ -758,71 +1057,1013 @@ bool UA7GameInstance::RestoreSavedPlayerTransform()
 
 bool UA7GameInstance::ContinueSavedGame()
 {
-    // 저장 파일이 있는지 확인
+    // 1. 저장 파일 존재 여부 확인
     if (!DoesSaveExist())
     {
         UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Failed: No Save Data"));
-
         return false;
     }
 
-    // 저장 데이터 불러오기
-    LoadGameData();
+    // 2. 마지막 저장 데이터 불러오기
+    if (!LoadGameData())
+    {
+        UE_LOG(LogTemp, Error, TEXT("[A7] Continue Failed: LoadGameData Failed"));
+        return false;
+    }
 
-    // 저장된 플레이어 위치가 있는지 확인
+    // 3. 저장된 플레이어 위치 정보 확인
     if (!bHasSavedPlayerTransform || SavedLevelName.IsEmpty())
     {
         UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Failed: No Saved Player Location"));
-
         return false;
     }
 
-    // 현재 월드 확인
+    // 4. 현재 월드 확인
     UWorld* World = GetWorld();
 
     if (!World)
     {
-        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Failed: World Not Found"));
-
+        UE_LOG(LogTemp, Error, TEXT("[A7] Continue Failed: World Not Found"));
         return false;
     }
 
-    // 저장된 맵 이름 확인
+    // 5. 플레이어 복원 예약
+    // 기존 GameMode의 복원 타이머가 처리
+    bPendingContinueRestore = true;
+
+    // 6. 몬스터 복원 예약
+    // 실제 몬스터 적용은 다음 단계에서 연결
+    bPendingMonsterRestore = true;
+
+    // 7. 현재 맵과 저장 맵 확인
     const FString CurrentLevelName =
         UGameplayStatics::GetCurrentLevelName(World, true);
 
-    // 이어하기 위치 복원을 예약
-    bPendingContinueRestore = true;
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Continue: Current=%s, Saved=%s"),
+        *CurrentLevelName,
+        *SavedLevelName);
 
-    // 이미 저장된 맵에 있다면 이동하지 않음
-    if (CurrentLevelName == SavedLevelName)
-    {
-        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Already In Saved Level"));
-
-        // 같은 맵이므로 레벨 이동 없이 위치 복원
-        if (RestoreSavedPlayerTransform())
-        {
-            bPendingContinueRestore = false;
-
-            UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Same Level Restore Completed"));
-
-            return true;
-        }
-
-        // 캐릭터가 준비되지 않았거나 복원에 실패한 경우
-        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Same Level Restore Failed"));
-
-        bPendingContinueRestore = false;
-        return false;
-    }
-
-    // 저장된 맵으로 이동
-    UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Opening Level %s"),
+    // 8. 같은 맵이어도 다시 불러온다.
+    // 저장 이후에 제거된 몬스터를
+    // 맵의 초기 배치 상태로 되돌리기 위함
+    UE_LOG(LogTemp, Warning, TEXT("[A7] Continue: Reloading Saved Level %s"),
         *SavedLevelName);
 
     UGameplayStatics::OpenLevel(
         World,
         FName(*SavedLevelName)
+    );
+
+    return true;
+}
+
+void UA7GameInstance::SetPotionSaveData(int32 NewCapacity, int32 NewRemaining)
+{
+    SavedPotionCapacity = FMath::Clamp(NewCapacity, 0, 6);
+
+    SavedPotionRemaining = FMath::Clamp(
+        NewRemaining, 0, SavedPotionCapacity);
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7] Potion Data Updated: %d / %d"),
+        SavedPotionRemaining,
+        SavedPotionCapacity);
+}
+
+void UA7GameInstance::RememberOpenedPotionChest(FName ChestID)
+{
+    if (ChestID.IsNone())
+    {
+        return;
+    }
+
+    OpenedPotionChestIDs.AddUnique(ChestID);
+
+    UE_LOG(LogTemp, Warning, TEXT("[A7] Potion Chest Remembered: %s"),
+        *ChestID.ToString());
+}
+
+bool UA7GameInstance::IsPotionChestOpened(FName ChestID) const
+{
+    return !ChestID.IsNone()
+        && OpenedPotionChestIDs.Contains(ChestID);
+}
+
+bool UA7GameInstance::IsValidPotionChestID(FName ChestID) const
+{
+    if (ChestID.IsNone())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Invalid Chest ID: None")
+        );
+
+        return false;
+    }
+
+    return true;
+}
+
+void UA7GameInstance::CapturePotionData(UPotionComponent* PotionComponent)
+{
+    if (!IsValid(PotionComponent))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7] CapturePotionData: Invalid PotionComponent")
+        );
+
+        return;
+    }
+
+    SetPotionSaveData(
+        PotionComponent->GetCapacity(),
+        PotionComponent->GetRemaining()
+    );
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7] Potion Data Captured: %d / %d"),
+        SavedPotionRemaining,
+        SavedPotionCapacity
+    );
+}
+
+int32 UA7GameInstance::GetSavedPotionCapacity() const
+{
+    return SavedPotionCapacity;
+}
+
+int32 UA7GameInstance::GetSavedPotionRemaining() const
+{
+    return SavedPotionRemaining;
+}
+
+int32 UA7GameInstance::GetOpenedPotionChestCount() const
+{
+    return OpenedPotionChestIDs.Num();
+}
+
+bool UA7GameInstance::IsPotionStateRestoredForCurrentPlayer() const
+{
+    if (!bPotionStateRestoredToPlayer)
+    {
+        return false;
+    }
+
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return false;
+    }
+
+    APawn* CurrentPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    return IsValid(CurrentPawn)
+        && PotionRestoredPawn.Get() == CurrentPawn;
+}
+
+bool UA7GameInstance::NeedsPotionRestoreForCurrentPlayer() const
+{
+    // 1. 저장된 포션 복원이 예약되어 있는지 확인
+    if (!bPendingPotionRestore)
+    {
+        return false;
+    }
+
+    // 2. 월드가 존재하는지 확인
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return false;
+    }
+
+    // 3. 현재 플레이어 캐릭터가 존재하는지 확인
+    APawn* CurrentPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(CurrentPawn))
+    {
+        return false;
+    }
+
+    // 4. 포션 컴포넌트가 있는지 확인
+    UPotionComponent* Potion =
+        CurrentPawn->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Potion))
+    {
+        return false;
+    }
+
+    // 5. 현재 캐릭터에 이미 복원이 완료되었는지 확인
+    if (IsPotionStateRestoredForCurrentPlayer())
+    {
+        return false;
+    }
+
+    // 복원이 예약되어 있고 캐릭터도 준비되었으므로
+    // 실제 포션 복원이 필요한 상태
+    return true;
+}
+
+bool UA7GameInstance::MarkPotionRestoreCompleted()
+{
+    // 1. 실제 복원을 진행할 수 있는 상태인지 확인
+    if (!NeedsPotionRestoreForCurrentPlayer())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Restore Completion Rejected: Not Ready")
+        );
+
+        return false;
+    }
+
+    // 2. 현재 플레이어 캐릭터 확인
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return false;
+    }
+
+    APawn* CurrentPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(CurrentPawn))
+    {
+        return false;
+    }
+
+    // 3. 복원 완료된 캐릭터 기록
+    PotionRestoredPawn = CurrentPawn;
+
+    // 4. 복원 완료 상태 변경
+    bPotionStateRestoredToPlayer = true;
+    bPendingPotionRestore = false;
+
+    // 사망 후 성소 복귀는 포션 충전과 자동 저장이
+    // 완료될 때까지 요청 종류를 유지한다.
+    if (PotionRestoreReason != EA7PotionRestoreReason::SanctuaryRespawn)
+    {
+        UE_LOG(
+            LogTemp,
+            Log,
+            TEXT("[A7 Potion] Restore Reason Cleared After Restore")
+        );
+
+        PotionRestoreReason = EA7PotionRestoreReason::None;
+    }
+    else
+    {
+        UE_LOG(
+            LogTemp,
+            Log,
+            TEXT("[A7 Potion] Sanctuary Respawn Reason Kept Until AutoSave")
+        );
+    }
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Restore Completion Recorded")
+    );
+
+    return true;
+}
+
+bool UA7GameInstance::RestorePotionStateToCurrentPlayer()
+{
+    // 1. 현재 플레이어에게 복원이 필요한지 확인
+    if (!NeedsPotionRestoreForCurrentPlayer())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Restore Skipped: Not Ready")
+        );
+
+        return false;
+    }
+
+    // 2. 현재 월드 확인
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return false;
+    }
+
+    // 3. 현재 플레이어 캐릭터 가져오기
+    APawn* CurrentPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(CurrentPawn))
+    {
+        return false;
+    }
+
+    // 4. 플레이어의 포션 컴포넌트 찾기
+    UPotionComponent* Potion =
+        CurrentPawn->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Potion))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Restore Failed: PotionComponent Missing")
+        );
+
+        return false;
+    }
+
+    // 5. 저장된 포션 수량을 실제 플레이어에게 적용
+    Potion->RestorePotionState(
+        SavedPotionCapacity,
+        SavedPotionRemaining
+    );
+
+    // 6. 실제 적용된 수량 확인
+    if (Potion->GetCapacity() != SavedPotionCapacity ||
+        Potion->GetRemaining() != SavedPotionRemaining)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Restore Failed: State Mismatch")
+        );
+
+        return false;
+    }
+
+    // 7. 실제 복원 성공 후에만 완료 상태 기록
+    if (!MarkPotionRestoreCompleted())
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Restore Failed: Completion Not Recorded")
+        );
+
+        return false;
+    }
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Player Potion Restored: %d / %d"),
+        Potion->GetRemaining(),
+        Potion->GetCapacity()
+    );
+
+    return true;
+}
+
+bool UA7GameInstance::PreparePotionForLevelTravel()
+{
+   // 이미 포션 복원이 예약되어 있다면
+   // 중복으로 이동 준비를 실행하지 않는다.
+    if (bPendingPotionRestore)
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Level Travel Prepare Rejected: Restore Already Pending")
+        );
+
+        return false;
+    }
+
+    // 1. 현재 플레이어의 포션 복원이 완료되었는지 확인
+    if (!IsPotionStateRestoredForCurrentPlayer())
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Level Travel Blocked: Potion Not Ready")
+        );
+
+        return false;
+    }
+
+    // 2. 현재 월드 확인
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return false;
+    }
+
+    // 3. 현재 플레이어 확인
+    APawn* PlayerPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(PlayerPawn))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Level Travel Blocked: Pawn Missing")
+        );
+
+        return false;
+    }
+
+    // 4. 포션 컴포넌트 확인
+    UPotionComponent* Potion =
+        PlayerPawn->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Potion))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Level Travel Blocked: PotionComponent Missing")
+        );
+
+        return false;
+    }
+
+    // 5. 현재 포션 상태를 GameInstance에 기록
+    CapturePotionData(Potion);
+
+    // 6. 실제 포션 수량과 저장된 수량이 같은지 확인
+    if (GetSavedPotionCapacity() != Potion->GetCapacity() ||
+        GetSavedPotionRemaining() != Potion->GetRemaining())
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Level Travel Blocked: Capture Mismatch")
+        );
+
+        return false;
+    }
+
+    // 7. 다음 레벨의 플레이어에게 포션 복원 예약
+    bPendingPotionRestore = true;
+    bPotionStateRestoredToPlayer = false;
+
+    PotionRestoreReason = EA7PotionRestoreReason::LevelTravel;
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Level Travel Prepared: %d / %d"),
+        GetSavedPotionRemaining(),
+        GetSavedPotionCapacity()
+    );
+
+    return true;
+}
+
+bool UA7GameInstance::CancelPotionLevelTravel()
+{
+    // 1. 복원 대기 상태가 아니라면 취소할 준비가 없음
+    if (!bPendingPotionRestore)
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Level Travel Cancel Rejected: No Pending Restore")
+        );
+
+        return false;
+    }
+
+    // 2. 사망 후 성소 이동 중에는 일반 이동 취소 금지
+    if (bPendingSanctuaryAutoSave)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Level Travel Cancel Rejected: Sanctuary Respawn Pending")
+        );
+
+        return false;
+    }
+
+    // 3. 이어하기로 불러온 포션 복원 대기 상태 보호
+    if (bPendingContinueRestore)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Level Travel Cancel Rejected: Continue Restore Pending")
+        );
+
+        return false;
+    }
+
+    // 4. 현재 월드 확인
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return false;
+    }
+
+    // 5. 현재 플레이어 확인
+    APawn* PlayerPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(PlayerPawn))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Level Travel Cancel Failed: Pawn Missing")
+        );
+
+        return false;
+    }
+
+    // 6. 현재 플레이어의 포션 컴포넌트 확인
+    UPotionComponent* Potion =
+        PlayerPawn->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Potion))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Level Travel Cancel Failed: PotionComponent Missing")
+        );
+
+        return false;
+    }
+
+    // 7. 이동 준비 당시의 포션 수량과 현재 수량 비교
+    if (Potion->GetCapacity() != GetSavedPotionCapacity() ||
+        Potion->GetRemaining() != GetSavedPotionRemaining())
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Level Travel Cancel Failed: Potion State Changed")
+        );
+
+        return false;
+    }
+
+    // 일반 레벨 이동 요청만 취소할 수 있다.
+    if (PotionRestoreReason != EA7PotionRestoreReason::LevelTravel)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Cancel Rejected: Not Level Travel")
+        );
+
+        return false;
+    }
+
+    // 8. 현재 플레이어를 복원 완료 상태로 다시 등록
+    PotionRestoredPawn = PlayerPawn;
+    bPotionStateRestoredToPlayer = true;
+    bPendingPotionRestore = false;
+
+    PotionRestoreReason = EA7PotionRestoreReason::None;
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Level Travel Cancelled: %d / %d"),
+        Potion->GetRemaining(),
+        Potion->GetCapacity()
+    );
+
+    return true;
+}
+
+void UA7GameInstance::PrintPotionSaveStatus() const
+{
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Saved Remaining: %d / Capacity: %d"),
+        SavedPotionRemaining,
+        SavedPotionCapacity
+    );
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Opened Chest Count: %d"),
+        OpenedPotionChestIDs.Num()
+    );
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Pending Restore: %s"),
+        bPendingPotionRestore ? TEXT("True") : TEXT("False")
+    );
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Restored To Current Player: %s"),
+        IsPotionStateRestoredForCurrentPlayer()
+        ? TEXT("True")
+        : TEXT("False")
+    );
+}
+
+bool UA7GameInstance::TryRegisterPotionChest(FName ChestID)
+{
+    // 1. 비어 있는 ID인지 확인
+    if (!IsValidPotionChestID(ChestID))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Chest Registration Failed: Invalid ID")
+        );
+
+        return false;
+    }
+
+    // 2. 허용된 6개 상자 ID인지 확인
+    if (!IsAllowedPotionChestID(ChestID))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Chest Registration Failed: Not Allowed ID %s"),
+            *ChestID.ToString()
+        );
+
+        return false;
+    }
+
+    // 3. 이미 등록된 상자인지 확인
+    if (IsPotionChestOpened(ChestID))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Chest Already Registered: %s"),
+            *ChestID.ToString()
+        );
+
+        return false;
+    }
+
+    // 4. 처음 등록하는 상자만 기록
+    RememberOpenedPotionChest(ChestID);
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Chest Registered Successfully: %s"),
+        *ChestID.ToString()
+    );
+
+    return true;
+}
+
+bool UA7GameInstance::IsAllowedPotionChestID(FName ChestID) const
+{
+    static const TArray<FName> AllowedChestIDs =
+    {
+        FName(TEXT("PotionChest_01")),
+        FName(TEXT("PotionChest_02")),
+        FName(TEXT("PotionChest_03")),
+        FName(TEXT("PotionChest_04")),
+        FName(TEXT("PotionChest_05")),
+        FName(TEXT("PotionChest_06"))
+    };
+
+    return AllowedChestIDs.Contains(ChestID);
+}
+
+bool UA7GameInstance::ValidateSavedPotionChestIDs() const
+{
+    bool bAllValid = true;
+
+    // 이미 확인한 ID를 보관하여 중복 기록도 검사
+    TSet<FName> CheckedIDs;
+
+    for (const FName& ChestID : OpenedPotionChestIDs)
+    {
+        // 1. 허용되지 않은 ID 검사
+        if (!IsAllowedPotionChestID(ChestID))
+        {
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[A7 Potion] Invalid Saved Chest ID: %s"),
+                *ChestID.ToString()
+            );
+
+            bAllValid = false;
+            continue;
+        }
+
+        // 2. 같은 ID가 여러 번 기록됐는지 검사
+        if (CheckedIDs.Contains(ChestID))
+        {
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[A7 Potion] Duplicate Saved Chest ID: %s"),
+                *ChestID.ToString()
+            );
+
+            bAllValid = false;
+            continue;
+        }
+
+        CheckedIDs.Add(ChestID);
+    }
+
+    // 3. 전체 검사 결과 출력
+    if (bAllValid)
+    {
+        UE_LOG(
+            LogTemp,
+            Log,
+            TEXT("[A7 Potion] Saved Chest IDs Valid: %d"),
+            OpenedPotionChestIDs.Num()
+        );
+    }
+    else
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Saved Chest ID Validation Failed")
+        );
+    }
+
+    return bAllValid;
+}
+
+bool UA7GameInstance::RestoreSavedPlayerHealth()
+{
+    // 저장된 현재 HP를 적용하기 전에
+    // 도감 최대 HP 보너스를 먼저 복원한다.
+    if (!RestoreSavedGuideStatBonuses())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Health] Waiting For Guide Bonus Restore")
+        );
+
+        return false;
+    }
+
+    // 체력 복원이 필요하지 않은 경우
+    if (!bPendingHealthRestore)
+    {
+        return true;
+    }
+
+    UWorld* World = GetWorld();
+    if (!World)
+    {
+        return false;
+    }
+
+    APawn* PlayerPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(PlayerPawn))
+    {
+        return false;
+    }
+
+    UPlayerHealthComponent* Health =
+        PlayerPawn->FindComponentByClass<UPlayerHealthComponent>();
+
+    if (!IsValid(Health))
+    {
+        return false;
+    }
+
+    // 저장 데이터가 정상인지 확인
+    if (!FMath::IsFinite(SavedCurrentHP) ||
+        !FMath::IsFinite(SavedMaxHP) ||
+        SavedMaxHP <= 0.0f ||
+        SavedCurrentHP <= 0.0f)
+    {
+        UE_LOG(LogTemp, Error, TEXT("[A7 Health] Invalid Saved Health"));
+
+        return false;
+    }
+
+    // 현재 적용된 최대 체력을 기준으로 복원
+    // 최대 체력 보너스가 달라질 수 있으므로 저장 당시 수치를
+    // 현재 최대 체력 범위 안으로 제한한다.
+    const float TargetHP =
+        FMath::Clamp(SavedCurrentHP, 1.0f, Health->GetMaxHP());
+
+    const float CurrentMaxHP = Health->GetMaxHP();
+
+    if (CurrentMaxHP <= 0.0f)
+    {
+        return false;
+    }
+
+    // 기존 지속 회복 취소
+    Health->CancelHealOverTime();
+
+    // 실제 체력 변경 + OnHealthChanged 이벤트 발생
+    Health->Revive(TargetHP / CurrentMaxHP);
+
+    // 실제 적용 여부 확인
+    if (!FMath::IsNearlyEqual(Health->GetCurrentHP(), TargetHP))
+    {
+        UE_LOG(LogTemp, Error, TEXT("[A7 Health] Restore Mismatch"));
+
+        return false;
+    }
+
+    bPendingHealthRestore = false;
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7 Health] Restored: %.1f / %.1f"),
+        Health->GetCurrentHP(),
+        Health->GetMaxHP());
+
+    return true;
+}
+
+bool UA7GameInstance::CalculateSavedGuideStatBonuses(
+    const UA7FieldGuideComponent* FieldGuide,
+    float& OutBonusMaxHP,
+    float& OutBonusAttack,
+    float& OutBonusDefense
+) const
+{
+    // 계산 결과 초기화
+    OutBonusMaxHP = 0.0f;
+    OutBonusAttack = 0.0f;
+    OutBonusDefense = 0.0f;
+
+    if (!IsValid(FieldGuide))
+    {
+        return false;
+    }
+
+    // 같은 도감 ID를 중복 계산하지 않도록 관리
+    TSet<FName> ProcessedIDs;
+
+    // GameInstance가 기억하고 있는 도감 ID 확인
+    for (const FName& EntryID : SavedGuideEntries)
+    {
+        if (EntryID.IsNone() || ProcessedIDs.Contains(EntryID))
+        {
+            continue;
+        }
+
+        ProcessedIDs.Add(EntryID);
+
+        // 해당 도감 항목 정보 조회
+        FA7GuideEntry Entry;
+
+        if (!FieldGuide->GetGuideEntry(EntryID, Entry))
+        {
+            continue;
+        }
+
+        // 몬스터는 스탯 보너스 없음
+        if (Entry.Category == EA7GuideCategory::Monster)
+        {
+            continue;
+        }
+
+        const float Amount =
+            FMath::Max(Entry.BonusStatAmount, 0.0f);
+
+        // 지정된 스탯 한 종류만 합산
+        switch (Entry.BonusStatType)
+        {
+        case ECodexBonusStatType::Health:
+            OutBonusMaxHP += Amount;
+            break;
+
+        case ECodexBonusStatType::Attack:
+            OutBonusAttack += Amount;
+            break;
+
+        case ECodexBonusStatType::Defense:
+            OutBonusDefense += Amount;
+            break;
+
+        case ECodexBonusStatType::None:
+        default:
+            break;
+        }
+    }
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[A7 GuideBonus] Calculated HP=%.1f Attack=%.1f Defense=%.1f"),
+        OutBonusMaxHP,
+        OutBonusAttack,
+        OutBonusDefense
+    );
+
+    return true;
+}
+
+bool UA7GameInstance::RestoreSavedGuideStatBonuses()
+{
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return false;
+    }
+
+    APawn* CurrentPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(CurrentPawn))
+    {
+        return false;
+    }
+
+    UA7FieldGuideComponent* FieldGuide =
+        CurrentPawn->FindComponentByClass<UA7FieldGuideComponent>();
+
+    UStatComponent* Stats =
+        CurrentPawn->FindComponentByClass<UStatComponent>();
+
+    if (!IsValid(FieldGuide) || !IsValid(Stats))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 GuideBonus] Required Component Missing")
+        );
+
+        return false;
+    }
+
+    float BonusHP = 0.0f;
+    float BonusAttack = 0.0f;
+    float BonusDefense = 0.0f;
+
+    // 저장된 도감 ID를 기준으로 보너스 합계 계산
+    if (!CalculateSavedGuideStatBonuses(
+        FieldGuide,
+        BonusHP,
+        BonusAttack,
+        BonusDefense))
+    {
+        return false;
+    }
+
+    // 도감 보너스만 저장된 합계로 교체한다.
+    // 기존 보너스에 더하지 않으므로 중복 적용되지 않는다.
+    Stats->SetFieldGuideBonuses(
+        BonusHP,
+        BonusAttack,
+        BonusDefense
+    );
+
+    // 실제 적용된 값 확인
+    const bool bRestored =
+        FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusMaxHP(), BonusHP) &&
+        FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusAttack(), BonusAttack) &&
+        FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusDefense(), BonusDefense);
+
+    if (!bRestored)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 GuideBonus] Restore Mismatch")
+        );
+
+        return false;
+    }
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 GuideBonus] Restored HP=%.1f ATK=%.1f DEF=%.1f"),
+        BonusHP,
+        BonusAttack,
+        BonusDefense
     );
 
     return true;

@@ -3,6 +3,9 @@
 #include "A7FieldGuideComponent.h"
 #include "A7GameMode.h"
 #include "A7GameInstance.h"
+#include "FieldGuideData.h"
+#include "StatComponent.h"
+#include "GameFramework/Actor.h"
 
 UA7FieldGuideComponent::UA7FieldGuideComponent()
 {
@@ -42,6 +45,72 @@ bool UA7FieldGuideComponent::RegisterEntry(FName EntryID)
 
     // 도감 등록
     RegisteredEntries.Add(EntryID);
+
+    // 현재 등록된 도감 항목들의 스탯 보너스 합계를 계산한다.
+   // 몬스터는 보너스 계산에서 제외한다.
+    if (AActor* Owner = GetOwner())
+    {
+        if (UStatComponent* Stat =
+            Owner->FindComponentByClass<UStatComponent>())
+        {
+            float TotalMaxHP = 0.0f;
+            float TotalAttack = 0.0f;
+            float TotalDefense = 0.0f;
+
+            for (const FA7GuideEntry& Entry : GuideEntries)
+            {
+                // 등록되지 않은 항목은 제외
+                if (!RegisteredEntries.Contains(Entry.EntryID))
+                {
+                    continue;
+                }
+
+                // 몬스터는 보너스 지급 대상이 아님
+                if (Entry.Category == EA7GuideCategory::Monster)
+                {
+                    continue;
+                }
+
+                const float Amount =
+                    FMath::Max(Entry.BonusStatAmount, 0.0f);
+
+                switch (Entry.BonusStatType)
+                {
+                case ECodexBonusStatType::Health:
+                    TotalMaxHP += Amount;
+                    break;
+
+                case ECodexBonusStatType::Attack:
+                    TotalAttack += Amount;
+                    break;
+
+                case ECodexBonusStatType::Defense:
+                    TotalDefense += Amount;
+                    break;
+
+                case ECodexBonusStatType::None:
+                default:
+                    break;
+                }
+            }
+
+            // 기존 도감 보너스를 누적하지 않고 합계로 교체
+            Stat->SetFieldGuideBonuses(
+                TotalMaxHP,
+                TotalAttack,
+                TotalDefense
+            );
+
+            UE_LOG(
+                LogTemp,
+                Log,
+                TEXT("[FieldGuide] Bonuses HP=%.1f ATK=%.1f DEF=%.1f"),
+                TotalMaxHP,
+                TotalAttack,
+                TotalDefense
+            );
+        }
+    }
 
     // GameInstance에도 등록 기록 보관
     if (UWorld* World = GetWorld())
@@ -474,6 +543,11 @@ bool UA7FieldGuideComponent::SyncCurrentStageProgress()
 void UA7FieldGuideComponent::BeginPlay()
 {
     Super::BeginPlay();
+
+    if (FieldGuideData)
+    {
+        GuideEntries = FieldGuideData->Entries;
+    }
 
     UWorld* World = GetWorld();
 

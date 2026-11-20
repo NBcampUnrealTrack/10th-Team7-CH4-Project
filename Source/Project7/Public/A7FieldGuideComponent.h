@@ -4,7 +4,11 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "CodexTypes.h"
 #include "A7FieldGuideComponent.generated.h"
+
+class UFieldGuideData;
+class UTexture2D;
 
 UENUM(BlueprintType)
 enum class EA7GuideStage : uint8
@@ -36,6 +40,7 @@ enum class EA7GuideCategory : uint8
     Collectible UMETA(DisplayName = "Field Collectible"),
     Monster UMETA(DisplayName = "Monster")
 };
+
 
 // 도감 항목 데이터
 USTRUCT(BlueprintType)
@@ -70,6 +75,35 @@ struct FA7GuideEntry
     // 이 도감 항목이 속한 스테이지
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Field Guide")
     EA7GuideStage Stage = EA7GuideStage::None;
+
+    // 발견한 항목이 목록에서 선택되지 않았을 때 사용하는 이미지.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite,
+        Category = "Field Guide|Images")
+    TObjectPtr<UTexture2D> CollectedIcon = nullptr;
+
+    // 발견한 항목이 목록에서 선택되었을 때 사용하는 이미지.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite,
+        Category = "Field Guide|Images")
+    TObjectPtr<UTexture2D> CollectedSelectedIcon = nullptr;
+
+    // 발견 후 상세 화면에 크게 표시하는 이미지.
+    // 목록 아이콘과 별도로 지정한다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite,
+        Category = "Field Guide|Images")
+    TObjectPtr<UTexture2D> DetailImage = nullptr;
+
+    // 상세 화면에 표시할 보너스 스탯 종류.
+    // 이 값을 설정하는 것만으로 실제 능력치가 지급되지는 않는다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite,
+        Category = "Field Guide|Bonus")
+    ECodexBonusStatType BonusStatType = ECodexBonusStatType::None;
+
+    // 이 도감 오브젝트를 최초 등록했을 때 증가하는 능력치 수치
+    // BonusStatType으로 선택한 스탯 한 종류에만 적용한다.
+    UPROPERTY(EditAnywhere, BlueprintReadWrite,
+        Category = "Field Guide|Bonus",
+        meta = (ClampMin = "0.0"))
+    float BonusStatAmount = 0.0f;
 };
 
 UCLASS(ClassGroup = (Custom), meta = (BlueprintSpawnableComponent))
@@ -92,6 +126,10 @@ public:
     // 몬스터 처치 횟수가 변경되었을 때 발생
     UPROPERTY(BlueprintAssignable, Category = "Field Guide|Events")
     FA7MonsterKillCountChangedEvent OnMonsterKillCountChanged;
+
+    // 공통 도감 데이터 에셋
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Field Guide")
+    TObjectPtr<UFieldGuideData> FieldGuideData;
 
     // 현재 컴포넌트가 관리하는 도감 항목 목록
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Field Guide")

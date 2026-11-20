@@ -4,10 +4,14 @@
 #include "A7GameMode.h"
 #include "A7GameState.h"
 #include "A7GameInstance.h"
+#include "PotionComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
 #include "TimerManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "A7FieldGuideComponent.h"
+#include "StatComponent.h"
+#include "PlayerHealthComponent.h"
 
 AA7GameMode::AA7GameMode()
 {
@@ -628,17 +632,59 @@ void AA7GameMode::CancelPlayerRespawn(AController* PlayerController)
     UE_LOG(LogTemp, Warning,TEXT("[A7] Respawn Request Cancelled"));
 }
 
-void AA7GameMode::HandleStartingNewPlayer_Implementation(
-    APlayerController* NewPlayer)
+void AA7GameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
 {
     // 언리얼 기본 플레이어 시작 처리
     Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+
+    // 플레이어 생성 후 도감 데이터 복원 시작
+    FieldGuideRestoreAttemptCount = 0;
+    FieldGuideRestoredPawn.Reset();
+
+    GetWorldTimerManager().ClearTimer(
+        FieldGuideRestoreTimerHandle
+    );
+
+    GetWorldTimerManager().SetTimer(
+        FieldGuideRestoreTimerHandle,
+        this,
+        &AA7GameMode::TryRestoreFieldGuide,
+        0.1f,
+        true
+    );
+
+    // 타이머를 기다리지 않고 즉시 한 번 시도
+    TryRestoreFieldGuide();
 
     UA7GameInstance* Instance = GetA7GameInstance();
 
     if (!Instance)
     {
         return;
+    }
+
+    // 포션 복원이 예약된 경우에만 자동 복원 시작
+    if (Instance->bPendingPotionRestore)
+    {
+        // 기존 포션 복원 타이머가 있다면 정리
+        GetWorldTimerManager().ClearTimer(
+            PotionRestoreTimerHandle
+        );
+
+        // 복원 시도 횟수 초기화
+        PotionRestoreAttemptCount = 0;
+
+        // 0.1초마다 포션 복원 시도
+        GetWorldTimerManager().SetTimer(
+            PotionRestoreTimerHandle,
+            this,
+            &AA7GameMode::TryRestorePlayerPotion,
+            0.1f,
+            true
+        );
+
+        // 플레이어 초기화 완료 후 타이머에서 복원하도록 대기
+        // TryRestorePlayerPotion();
     }
 
     // 1. 일반 이어하기 위치 복원
@@ -658,7 +704,8 @@ void AA7GameMode::HandleStartingNewPlayer_Implementation(
             true
         );
 
-        TryRestoreContinuePlayer();
+        // 플레이어 초기화 완료 후 타이머에서 복원하도록 대기
+        // TryRestoreContinuePlayer();
     }
 
     // 2. 사망 후 성소 자동 저장
@@ -680,33 +727,245 @@ void AA7GameMode::HandleStartingNewPlayer_Implementation(
     }
 }
 
+void AA7GameMode::TryRestorePlayerPotion()
+{
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    // 복원 대기 상태가 아니라면 타이머 종료
+    if (!Instance || !Instance->bPendingPotionRestore)
+    {
+        GetWorldTimerManager().ClearTimer(
+            PotionRestoreTimerHandle
+        );
+        return;
+    }
+
+    // 최대 재시도 횟수 확인
+    ++PotionRestoreAttemptCount;
+
+    if (PotionRestoreAttemptCount > MaxPotionRestoreAttempts)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Auto Restore Timed Out")
+        );
+
+        GetWorldTimerManager().ClearTimer(
+            PotionRestoreTimerHandle
+        );
+        return;
+    }
+
+    // 현재 플레이어 확인
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return;
+    }
+
+    APlayerController* PC =
+        UGameplayStatics::GetPlayerController(World, 0);
+
+    if (!IsValid(PC) || !IsValid(PC->GetPawn()))
+    {
+        return;
+    }
+
+    // 포션 컴포넌트가 준비되었는지 확인
+    UPotionComponent* Potion =
+        PC->GetPawn()->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Potion))
+    {
+        return;
+    }
+
+    // 저장된 포션 상태 복원
+    if (Instance->RestorePotionStateToCurrentPlayer())
+    {
+        // 복원 성공 시 재시도 종료
+        GetWorldTimerManager().ClearTimer(
+            PotionRestoreTimerHandle
+        );
+
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Auto Restore Completed: %d / %d"),
+            Potion->GetRemaining(),
+            Potion->GetCapacity()
+        );
+    }
+}
+
+bool AA7GameMode::TryRefillPotionAtSanctuary()
+{
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return false;
+    }
+
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!Instance)
+    {
+        return false;
+    }
+
+    // 현재 맵이 성소인지 확인
+    const FString CurrentLevelName =
+        UGameplayStatics::GetCurrentLevelName(World, true);
+
+    if (CurrentLevelName != SanctuaryLevelName.ToString())
+    {
+        return false;
+    }
+
+    // 현재 플레이어의 포션 복원이 완료되었는지 확인
+    if (!Instance->IsPotionStateRestoredForCurrentPlayer())
+    {
+        return false;
+    }
+
+    APawn* PlayerPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(PlayerPawn))
+    {
+        return false;
+    }
+
+    UPotionComponent* Potion =
+        PlayerPawn->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Potion))
+    {
+        return false;
+    }
+
+    // 최대 보유량까지 충전
+    const int32 Capacity = Potion->GetCapacity();
+
+    Potion->RestorePotionState(
+        Capacity,
+        Capacity
+    );
+
+    // 충전 성공 여부 확인
+    if (Potion->GetRemaining() != Capacity)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Sanctuary Refill Failed")
+        );
+
+        return false;
+    }
+
+    // GameInstance에도 충전된 상태 기록
+    Instance->CapturePotionData(Potion);
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Sanctuary Refill Completed: %d / %d"),
+        Potion->GetRemaining(),
+        Potion->GetCapacity()
+    );
+
+    return true;
+}
+
+void AA7GameMode::StartPendingContinueRestore()
+{
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!Instance || !Instance->bPendingContinueRestore)
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7] Continue Retry Skipped: No Pending Request")
+        );
+        return;
+    }
+
+    // 포션 복원이 아직 끝나지 않았다면
+    // 기존 포션 복원 타이머도 시작한다.
+    if (Instance->bPendingPotionRestore &&
+        !GetWorldTimerManager().IsTimerActive(PotionRestoreTimerHandle))
+    {
+        PotionRestoreAttemptCount = 0;
+
+        GetWorldTimerManager().SetTimer(
+            PotionRestoreTimerHandle,
+            this,
+            &AA7GameMode::TryRestorePlayerPotion,
+            0.1f,
+            true
+        );
+    }
+
+    // 이미 위치 복원 타이머가 실행 중이면 중복 시작 방지
+    if (GetWorldTimerManager().IsTimerActive(ContinueRestoreTimerHandle))
+    {
+        return;
+    }
+
+    ContinueRestoreAttemptCount = 0;
+
+    GetWorldTimerManager().SetTimer(
+        ContinueRestoreTimerHandle,
+        this,
+        &AA7GameMode::TryRestoreContinuePlayer,
+        0.1f,
+        true
+    );
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7] Continue Restore Retry Started")
+    );
+}
 
 void AA7GameMode::TryRestoreContinuePlayer()
 {
     UA7GameInstance* Instance = GetA7GameInstance();
 
-    // 이어하기 복원이 필요하지 않으면 타이머 종료
+    // 이어하기 요청이 없으면 타이머 종료
     if (!Instance || !Instance->bPendingContinueRestore)
     {
-        GetWorldTimerManager().ClearTimer(ContinueRestoreTimerHandle);
+        GetWorldTimerManager().ClearTimer(
+            ContinueRestoreTimerHandle
+        );
         return;
     }
 
-    // 최대 시도 횟수 확인
+    // 최대 재시도 횟수 검사
     ++ContinueRestoreAttemptCount;
 
     if (ContinueRestoreAttemptCount > MaxContinueRestoreAttempts)
     {
-        UE_LOG(LogTemp, Error, TEXT("[A7] Continue Restore Timed Out"));
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7] Continue Restore Timed Out")
+        );
 
-        GetWorldTimerManager().ClearTimer(ContinueRestoreTimerHandle);
-
-        // 실패 상태를 명확하게 정리
-        Instance->bPendingContinueRestore = false;
+        // 타이머만 종료하고 실패 상태는 유지
+        GetWorldTimerManager().ClearTimer(
+            ContinueRestoreTimerHandle
+        );
         return;
     }
 
-    // 현재 플레이어 확인
+    // 플레이어 확인
     APlayerController* PC =
         GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
 
@@ -715,14 +974,67 @@ void AA7GameMode::TryRestoreContinuePlayer()
         return;
     }
 
-    // 저장 위치 복원 시도
+    // 포션 복원이 완료되기 전에는 위치를 복원하지 않는다.
+    if (Instance->bPendingPotionRestore)
+    {
+        return;
+    }
+
+    if (!Instance->IsPotionStateRestoredForCurrentPlayer())
+    {
+        return;
+    }
+
+    // 체력 복원이 완료될 때까지 이어하기 완료 처리하지 않음
+    if (!Instance->RestoreSavedPlayerHealth())
+    {
+        return;
+    }
+
+    // 포션 복원이 완료되었으므로 위치 복원 시도
     if (Instance->RestoreSavedPlayerTransform())
     {
         Instance->bPendingContinueRestore = false;
 
-        GetWorldTimerManager().ClearTimer(ContinueRestoreTimerHandle);
+        GetWorldTimerManager().ClearTimer(
+            ContinueRestoreTimerHandle
+        );
 
-        UE_LOG(LogTemp, Warning, TEXT("[A7] Continue Restore Completed"));
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7] Continue Restore Completed")
+        );
+
+        // 이어하기 완료 직후 상태 확인
+        LogContinuePlayerStatus(TEXT("IMMEDIATELY AFTER RESTORE"));
+
+        // 기존 진단 타이머 정리
+        GetWorldTimerManager().ClearTimer(
+            ContinueHealthPotionDebugTimer1
+        );
+
+        GetWorldTimerManager().ClearTimer(
+            ContinueHealthPotionDebugTimer3
+        );
+
+        // 1초 후 확인
+        GetWorldTimerManager().SetTimer(
+            ContinueHealthPotionDebugTimer1,
+            this,
+            &AA7GameMode::CheckContinueStatusAfterOneSecond,
+            1.0f,
+            false
+        );
+
+        // 3초 후 확인
+        GetWorldTimerManager().SetTimer(
+            ContinueHealthPotionDebugTimer3,
+            this,
+            &AA7GameMode::CheckContinueStatusAfterThreeSeconds,
+            3.0f,
+            false
+        );
     }
 }
 
@@ -766,6 +1078,102 @@ bool AA7GameMode::TravelToSanctuaryForRespawn(AController* PlayerController)
         UE_LOG(LogTemp, Error, TEXT("[A7] Respawn Failed: GameInstance Not Found"));
         return false;
     }
+
+    // 성소 이동 전 포션 상태를 안전하게 보존한다.
+    // 1. 현재 플레이어의 포션 복원이 완료되었는지 확인
+    if (!A7GI->IsPotionStateRestoredForCurrentPlayer())
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Sanctuary Travel Blocked: Potion State Not Ready")
+        );
+
+        return false;
+    }
+
+    // 2. 사망 요청을 보낸 플레이어 확인
+    APawn* CurrentPawn = PlayerController->GetPawn();
+
+    if (!IsValid(CurrentPawn))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Sanctuary Travel Blocked: Pawn Missing")
+        );
+
+        return false;
+    }
+
+    // 성소 이동 직전 도감과 몬스터 처치 기록 보존
+    if (UA7FieldGuideComponent* FieldGuide =
+        CurrentPawn->FindComponentByClass<UA7FieldGuideComponent>())
+    {
+        A7GI->CaptureFieldGuideData(FieldGuide);
+
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Respawn] FieldGuide Data Captured Before Travel")
+        );
+    }
+
+    // 3. 포션 컴포넌트 확인
+    UPotionComponent* Potion =
+        CurrentPawn->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Potion))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Sanctuary Travel Blocked: PotionComponent Missing")
+        );
+
+        return false;
+    }
+
+    // 4. 현재 플레이어의 포션 데이터를 수집
+    A7GI->CapturePotionData(Potion);
+
+    // 5. 수집된 데이터가 실제 포션 상태와 같은지 확인
+    if (A7GI->GetSavedPotionCapacity() != Potion->GetCapacity() ||
+        A7GI->GetSavedPotionRemaining() != Potion->GetRemaining())
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Potion] Sanctuary Travel Blocked: Capture Mismatch")
+        );
+
+        return false;
+    }
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Captured Before Sanctuary Travel: %d / %d"),
+        Potion->GetRemaining(),
+        Potion->GetCapacity()
+    );
+
+    // 성소에서 새로 생성되는 플레이어에게
+    // 보관된 포션 데이터를 다시 적용하도록 예약
+    A7GI->bPendingPotionRestore = true;
+
+    // 이전 플레이어의 포션 복원 완료 상태 초기화
+    A7GI->bPotionStateRestoredToPlayer = false;
+
+    // 사망 후 성소 복귀라는 사실을 기록
+    A7GI->PotionRestoreReason =
+        EA7PotionRestoreReason::SanctuaryRespawn;
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Potion] Sanctuary Potion Restore Requested")
+    );
 
     // 사망 후 성소 자동 저장 대기 상태 활성화
     A7GI->bPendingSanctuaryAutoSave = true;
@@ -823,9 +1231,143 @@ void AA7GameMode::TryAutoSaveAtSanctuary()
         return;
     }
 
-    // 성소 위치 저장
+    // 포션 복원 또는 성소 충전이 완료되지 않았다면
+    // 자동 저장을 진행하지 않는다.
+    if (A7GI->bPendingPotionRestore ||
+        !A7GI->IsPotionStateRestoredForCurrentPlayer())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Sanctuary Auto Save Waiting: Potion Not Ready")
+        );
+
+        return;
+    }
+
+    // 성소 충전 여부도 확인한다.
+    UPotionComponent* Potion =
+        PC->GetPawn()->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Potion))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Sanctuary Auto Save Waiting: PotionComponent Missing")
+        );
+
+        return;
+    }
+
+    // 성소 포션 충전 완료 후에만 자동 저장
+    if (!TryRefillPotionAtSanctuary())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 Potion] Sanctuary Auto Save Waiting: Refill Failed")
+        );
+
+        return;
+    }
+
+    // 성소 자동 저장 전에 도감 보너스 복원 상태 확인
+    APawn* PlayerPawn = PC->GetPawn();
+
+    UA7FieldGuideComponent* FieldGuide =
+        PlayerPawn->FindComponentByClass<UA7FieldGuideComponent>();
+
+    UStatComponent* Stats =
+        PlayerPawn->FindComponentByClass<UStatComponent>();
+
+    if (!IsValid(FieldGuide) || !IsValid(Stats))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 GuideBonus] Sanctuary AutoSave Waiting: Component Missing")
+        );
+
+        return;
+    }
+
+    // 저장된 도감 목록을 현재 플레이어에게 복원
+    A7GI->ApplyFieldGuideData(FieldGuide);
+
+    // 적용된 도감 목록을 기준으로 보너스가 일치하는지 확인
+    float ExpectedHP = 0.0f;
+    float ExpectedAttack = 0.0f;
+    float ExpectedDefense = 0.0f;
+
+    for (const FName& EntryID : A7GI->SavedGuideEntries)
+    {
+        FA7GuideEntry Entry;
+
+        if (!FieldGuide->GetGuideEntry(EntryID, Entry) ||
+            Entry.Category == EA7GuideCategory::Monster)
+        {
+            continue;
+        }
+
+        const float Amount =
+            FMath::Max(Entry.BonusStatAmount, 0.0f);
+
+        switch (Entry.BonusStatType)
+        {
+        case ECodexBonusStatType::Health:
+            ExpectedHP += Amount;
+            break;
+
+        case ECodexBonusStatType::Attack:
+            ExpectedAttack += Amount;
+            break;
+
+        case ECodexBonusStatType::Defense:
+            ExpectedDefense += Amount;
+            break;
+
+        default:
+            break;
+        }
+    }
+
+    if (!FMath::IsNearlyEqual(
+        Stats->GetFieldGuideBonusMaxHP(), ExpectedHP) ||
+        !FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusAttack(), ExpectedAttack) ||
+        !FMath::IsNearlyEqual(
+            Stats->GetFieldGuideBonusDefense(), ExpectedDefense))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[A7 GuideBonus] Sanctuary AutoSave Waiting: Bonus Mismatch")
+        );
+
+        return;
+    }
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[A7 GuideBonus] Sanctuary Bonus Verified")
+    );
+
+    // 성소 자동 저장에서는 이전 스테이지의
+    // 몬스터 사망 상태를 유지하지 않는다.
+    // 도감 등록 기록, 몬스터 누적 처치 횟수,
+    // 포션 상자 개봉 기록은 초기화하지 않는다.
+
+    A7GI->ClearDeadMonsterRecords();
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7 Monster] Sanctuary Monster Records Reset"));
+
+    // 성소 위치 및 기존 게임 진행 데이터 저장
     const bool bSaveSuccess = A7GI->SaveGameData();
 
+    // 저장 실패 시 요청 종류를 유지하고 재시도
     if (!bSaveSuccess)
     {
         UE_LOG(
@@ -834,12 +1376,25 @@ void AA7GameMode::TryAutoSaveAtSanctuary()
             TEXT("[A7] Sanctuary Auto Save Failed - Will Retry")
         );
 
-        // 실패하면 다음 타이머에서 재시도
         return;
     }
 
     // 저장 성공한 경우에만 대기 상태 해제
     A7GI->bPendingSanctuaryAutoSave = false;
+
+    // 사망 후 성소 복귀 요청 종류 정리
+    if (A7GI->PotionRestoreReason ==
+        EA7PotionRestoreReason::SanctuaryRespawn)
+    {
+        A7GI->PotionRestoreReason =
+            EA7PotionRestoreReason::None;
+
+        UE_LOG(
+            LogTemp,
+            Log,
+            TEXT("[A7 Potion] Sanctuary Respawn Restore Reason Cleared")
+        );
+    }
 
     World->GetTimerManager().ClearTimer(
         SanctuaryAutoSaveTimerHandle
@@ -850,4 +1405,177 @@ void AA7GameMode::TryAutoSaveAtSanctuary()
         Warning,
         TEXT("[A7] Sanctuary Auto Save Completed")
     );
+}
+
+void AA7GameMode::TryRestoreFieldGuide()
+{
+    UA7GameInstance* Instance = GetA7GameInstance();
+
+    if (!IsValid(Instance))
+    {
+        return;
+    }
+
+    ++FieldGuideRestoreAttemptCount;
+
+    if (FieldGuideRestoreAttemptCount >
+        MaxFieldGuideRestoreAttempts)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[A7 Guide] Restore Timed Out")
+        );
+
+        GetWorldTimerManager().ClearTimer(
+            FieldGuideRestoreTimerHandle
+        );
+
+        return;
+    }
+
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        return;
+    }
+
+    APawn* PlayerPawn =
+        UGameplayStatics::GetPlayerPawn(World, 0);
+
+    if (!IsValid(PlayerPawn))
+    {
+        return;
+    }
+
+    // 같은 Pawn에 반복해서 도감 데이터를 복원하지 않는다.
+    if (FieldGuideRestoredPawn.Get() == PlayerPawn)
+    {
+        GetWorldTimerManager().ClearTimer(
+            FieldGuideRestoreTimerHandle
+        );
+
+        return;
+    }
+
+    UA7FieldGuideComponent* FieldGuide =
+        PlayerPawn->FindComponentByClass<
+        UA7FieldGuideComponent>();
+
+    UStatComponent* Stats =
+        PlayerPawn->FindComponentByClass<
+        UStatComponent>();
+
+    if (!IsValid(FieldGuide) || !IsValid(Stats))
+    {
+        return;
+    }
+
+    // 도감 데이터가 준비되었는지 확인한다.
+    // 저장된 ID가 있다면 최소한 하나는 조회 가능해야 한다.
+    if (Instance->SavedGuideEntries.Num() > 0)
+    {
+        bool bHasKnownEntry = false;
+
+        for (const FName& EntryID :
+            Instance->SavedGuideEntries)
+        {
+            FA7GuideEntry Entry;
+
+            if (FieldGuide->GetGuideEntry(EntryID, Entry))
+            {
+                bHasKnownEntry = true;
+                break;
+            }
+        }
+
+        if (!bHasKnownEntry)
+        {
+            return;
+        }
+    }
+
+    // 기존 등록 목록 및 몬스터 처치 기록 복원
+    Instance->ApplyFieldGuideData(FieldGuide);
+
+    // 도감 스탯 보너스 복원
+    if (!Instance->RestoreSavedGuideStatBonuses())
+    {
+        return;
+    }
+
+    FieldGuideRestoredPawn = PlayerPawn;
+
+    GetWorldTimerManager().ClearTimer(
+        FieldGuideRestoreTimerHandle
+    );
+
+    UE_LOG(
+        LogTemp,
+        Warning,
+        TEXT("[A7 Guide] Restore Completed")
+    );
+}
+
+void AA7GameMode::LogContinuePlayerStatus(const TCHAR* CheckPoint)
+{
+    UWorld* World = GetWorld();
+
+    if (!World)
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 DEBUG] %s - World Missing"),
+            CheckPoint);
+        return;
+    }
+
+    APlayerController* PC =
+        UGameplayStatics::GetPlayerController(World, 0);
+
+    APawn* PlayerPawn = IsValid(PC)
+        ? PC->GetPawn()
+        : nullptr;
+
+    if (!IsValid(PlayerPawn))
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 DEBUG] %s - Player Missing"),
+            CheckPoint);
+        return;
+    }
+
+    UPlayerHealthComponent* Health =
+        PlayerPawn->FindComponentByClass<UPlayerHealthComponent>();
+
+    UPotionComponent* Potion =
+        PlayerPawn->FindComponentByClass<UPotionComponent>();
+
+    if (!IsValid(Health) || !IsValid(Potion))
+    {
+        UE_LOG(LogTemp, Warning,
+            TEXT("[A7 DEBUG] %s - Health Or Potion Missing"),
+            CheckPoint);
+        return;
+    }
+
+    UE_LOG(LogTemp, Warning,
+        TEXT("[A7 DEBUG] %s | HP=%.1f/%.1f | Potion=%d/%d | Pawn=%s"),
+        CheckPoint,
+        Health->GetCurrentHP(),
+        Health->GetMaxHP(),
+        Potion->GetRemaining(),
+        Potion->GetCapacity(),
+        *PlayerPawn->GetName()
+    );
+}
+
+void AA7GameMode::CheckContinueStatusAfterOneSecond()
+{
+    LogContinuePlayerStatus(TEXT("AFTER 1 SECOND"));
+}
+
+void AA7GameMode::CheckContinueStatusAfterThreeSeconds()
+{
+    LogContinuePlayerStatus(TEXT("AFTER 3 SECONDS"));
 }

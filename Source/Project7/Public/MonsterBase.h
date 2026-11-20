@@ -7,6 +7,8 @@
 class AMonsterBase;
 class UBehaviorTree;
 class UHealthComponent;
+class UAnimMontage;
+class ANavLinkProxy;
 
 // 몬스터 공격 타입
 UENUM(BlueprintType)
@@ -83,14 +85,51 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Monster|Perception")
 	float GetSightAngle() const { return SightAngle; }
 
+	// 시야에서 놓친 뒤에도 계속 추적하는 시간(초)
+	UFUNCTION(BlueprintPure, Category = "Monster|Perception")
+	float GetLoseTargetDelay() const { return LoseTargetDelay; }
+
 	// 공격 가능 거리 (이 거리까지 접근하면 멈춤)
 	UFUNCTION(BlueprintPure, Category = "Monster|Combat")
 	float GetAttackRange() const { return AttackRange; }
+
+	/* ---------------- 공격 애니메이션 ---------------- */
+
+	// 공격 몽타주 (BP_Monster Class Defaults에서 지정)
+	UFUNCTION(BlueprintPure, Category = "Monster|Combat")
+	UAnimMontage* GetAttackMontage() const { return AttackMontage; }
+
+	// 공격 모션 재생 중인지 (BT Attack Task가 설정, AnimBP/다른 로직에서 읽기 가능)
+	UFUNCTION(BlueprintPure, Category = "Monster|Combat")
+	bool IsAttacking() const { return bIsAttacking; }
+
+	void SetAttacking(bool bNewAttacking) { bIsAttacking = bNewAttacking; }
+
+	// 공격 몽타주의 타격 시점(AnimNotify)에서 호출: 몬스터 앞쪽 범위 안의 플레이어에게 데미지
+	UFUNCTION(BlueprintCallable, Category = "Monster|Combat")
+	void PerformAttackHit();
+
+	/* ---------------- ID (도감 / 사망 기록) ---------------- */
+
+	// 도감 등록용 종류 ID
+	UFUNCTION(BlueprintPure, Category = "Monster|ID")
+	FName GetGuideEntryID() const { return GuideEntryID; }
+
+	// 사망 기록용 개체 ID
+	UFUNCTION(BlueprintPure, Category = "Monster|ID")
+	FName GetMonsterInstanceID() const { return MonsterInstanceID; }
+
+	/* ---------------- NavLink 점프 ---------------- */
+
+	// JumpNavLink가 호출: Destination까지 포물선으로 점프하고, 착지하면 경로 이동을 재개
+	void StartLinkJump(ANavLinkProxy* Link, const FVector& Destination, float ArcParam);
 
 	/* ---------------- AI ---------------- */
 
 	// AIController가 읽어서 실행할 Behavior Tree
 	UBehaviorTree* GetBehaviorTree() const { return BehaviorTreeAsset; }
+
+	virtual void Landed(const FHitResult& Hit) override;
 
 protected:
 
@@ -102,6 +141,18 @@ protected:
 	// 이동 속도 변경
 	void SetMoveSpeed(float NewSpeed);
 
+	// 점프 종료 처리 (착지 또는 타임아웃)
+	void FinishLinkJump();
+
+	// 래그돌(물리 시뮬레이션)로 전환
+	void StartRagdoll();
+
+	// 사망 시 도감 처치 기록 + 개체 사망 기록
+	void ReportDeath(AController* Killer);
+
+	// GameInstance 에 저장할 개체 사망 기록 ID (스테이지_개체ID). 개체 ID가 없으면 NAME_None
+	FName GetDeadRecordID() const;
+
 protected:
 
 	//데미지 받은 이후 체력
@@ -110,6 +161,18 @@ protected:
 
 	UFUNCTION()
 	void HandleDeath(AController* Killer);
+
+	/* ---------------- ID ---------------- */
+
+	// 도감 등록용 종류 ID. 같은 종류의 몬스터는 모두 같은 값 (예: StoneGolem)
+	// FieldGuideData 에 Category = Monster 로 등록된 EntryID 와 정확히 같아야 함. BP Class Defaults 에서 지정
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Monster|ID")
+	FName GuideEntryID;
+
+	// 사망 기록용 개체 ID. 레벨에 배치한 몬스터마다 고유해야 함 (예: StoneGolem_01)
+	// 비어 있으면 이어하기 때 죽은 몬스터가 다시 나타남. 복제 후에는 반드시 값을 바꿀 것
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "Monster|ID")
+	FName MonsterInstanceID;
 
 	/* ---------------- 설정값 ---------------- */
 
@@ -140,14 +203,56 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Perception", meta = (ClampMin = "0.0", ClampMax = "180.0"))
 	float SightAngle = 60.f;
 
+	// 시야(거리/각도)를 벗어난 뒤에도 이 시간(초) 동안은 어그로를 유지. 0이면 즉시 풀림
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Perception", meta = (ClampMin = "0.0"))
+	float LoseTargetDelay = 2.f;
+
 	// 근거리는 짧게, 원거리는 길게 설정
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
 	float AttackRange = 150.f;
 
+	// 공격 애니메이션 몽타주 (AnimBP에 DefaultSlot이 있어야 재생됨)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat")
+	TObjectPtr<UAnimMontage> AttackMontage;
+
+	// 한 번 타격할 때 주는 데미지
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
+	float AttackDamage = 10.f;
+
+	// 타격 범위(구) 중심: 몬스터 앞쪽으로 얼마나 떨어뜨릴지
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
+	float AttackHitForwardOffset = 100.f;
+
+	// 타격 범위(구) 반지름
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
+	float AttackHitRadius = 150.f;
+
+	// 타격 범위를 빨간 구로 표시 (범위 조정용)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat")
+	bool bDrawAttackDebug = false;
+
+	/* ---------------- 사망 ---------------- */
+
+	// 사망 애니메이션 몽타주 (AnimBP에 DefaultSlot 필요). 비워 두면 죽자마자 래그돌
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Death")
+	TObjectPtr<UAnimMontage> DeathMontage;
+
+	// 사망 모션이 끝나갈 때 래그돌로 전환할지 (스켈레탈 메시에 Physics Asset 필요)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Death")
+	bool bRagdollAfterDeath = true;
+
 	UPROPERTY(EditAnywhere, Category = "Monster|HP")
-	float DeadLifeSpan = 5.f; // 사망 후 사라지기까지 시간
+	float DeadLifeSpan = 5.f; // 사망 모션(있다면)이 끝난 뒤 사라지기까지 시간
 
 private:
 
 	FVector HomeLocation = FVector::ZeroVector;
+
+	bool bIsAttacking = false;
+	bool bRagdolling = false;
+	FTimerHandle RagdollTimerHandle;
+
+	// 점프 중 경로 이동을 재개해야 하는 NavLink
+	TWeakObjectPtr<ANavLinkProxy> PendingJumpLink;
+	FTimerHandle LinkJumpTimeoutHandle;
 };
