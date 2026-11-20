@@ -6,6 +6,8 @@
 
 class UButton;
 class UWidgetAnimation;
+class UCodexWidget;
+class UStatWidget;
 
 UCLASS()
 class PROJECT7_API UMenuWidget : public UUserWidget
@@ -16,6 +18,13 @@ public:
     // ESC와 닫기 버튼이 공통으로 호출한다.
     UFUNCTION(BlueprintCallable, Category = "Menu")
     void RequestCloseMenu();
+
+    // 확인 팝업에서 Yes를 선택하면 호출한다.
+    UFUNCTION(BlueprintCallable, Category = "Menu|Save")
+    void HandleSaveClicked();
+
+    UFUNCTION(BlueprintCallable, Category = "Menu|Save")
+    void HandleLoadClicked();
 
 protected:
     virtual void NativeOnInitialized() override;
@@ -39,6 +48,29 @@ protected:
     UPROPERTY(Transient, meta = (BindWidgetAnim))
     TObjectPtr<UWidgetAnimation> AN_Menu_Bot_ED;
 
+    // 메뉴의 도감 버튼.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UButton> BTN_Icon_Codex;
+
+    // 메뉴의 능력치 버튼.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UButton> BTN_Icon_Stat;
+
+    // 현재 게임 상태를 저장하는 버튼.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UButton> BTN_Icon_Save;
+
+    // 저장한 게임을 불러오는 버튼.
+    UPROPERTY(meta = (BindWidget))
+    TObjectPtr<UButton> BTN_Icon_Load;
+
+    // Class Defaults에서 사용할 위젯 BP를 지정한다.
+    UPROPERTY(EditDefaultsOnly, Category = "Menu|Screens")
+    TSubclassOf<UCodexWidget> CodexWidgetClass;
+
+    UPROPERTY(EditDefaultsOnly, Category = "Menu|Screens")
+    TSubclassOf<UStatWidget> StatWidgetClass;
+
 private:
     UFUNCTION()
     void HandleCloseAnimationFinished();
@@ -47,4 +79,33 @@ private:
 
     bool bClosing = false;
     bool bCloseCompleted = false;
+
+    UFUNCTION()
+    void HandleCodexClicked();
+
+    UFUNCTION()
+    void HandleStatClicked();
+
+    UFUNCTION()
+    void HandleChildCloseRequested();
+
+    // 메뉴에서 연 화면만 관리한다.
+    UPROPERTY(Transient)
+    TObjectPtr<UCodexWidget> MenuCodexWidget;
+
+    UPROPERTY(Transient)
+    TObjectPtr<UStatWidget> MenuStatWidget;
+
+    // 입력 포커스를 지정한 화면으로 전달한다.
+    void FocusScreen(UUserWidget* Screen);
+
+    // 메뉴가 제거될 때 함께 열린 화면도 정리한다.
+    void ClearChildScreens();
+
+    bool bChildScreenOpen = false;
+
+    
+
+    // 불러오기 요청이 중복 실행되는 것을 방지한다.
+    bool bLoadRequested = false;
 };
