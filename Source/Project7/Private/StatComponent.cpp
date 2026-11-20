@@ -4,31 +4,6 @@
 UStatComponent::UStatComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
-
-	// 도감 20% 마다: 스탯 +10%
-	// (스킬 강화는 스테이지 도감 80% 에서 CombatComponent 가 처리. 여기서 SkillUpgrade 를 지정해도 된다)
-	auto MakeStatStep = [](float Required)
-	{
-		FGuideStatBonus Step;
-		Step.RequiredProgress = Required;
-		Step.MaxHPPercent = 10.0f;
-		Step.AttackPercent = 10.0f;
-		Step.DefensePercent = 10.0f;
-		return Step;
-	};
-	auto MakeSkillStep = [](float Required, EGuideSkillUpgrade Upgrade)
-	{
-		FGuideStatBonus Step;
-		Step.RequiredProgress = Required;
-		Step.SkillUpgrade = Upgrade;
-		return Step;
-	};
-
-	GuideBonuses.Add(MakeStatStep(20.0f));
-	GuideBonuses.Add(MakeStatStep(40.0f));
-	GuideBonuses.Add(MakeStatStep(60.0f));
-	GuideBonuses.Add(MakeStatStep(80.0f));
-	GuideBonuses.Add(MakeStatStep(100.0f));
 }
 
 namespace
