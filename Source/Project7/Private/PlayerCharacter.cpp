@@ -152,6 +152,8 @@ void APlayerCharacter::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 
 	UpdateMovementSpeed(DeltaTime);
+	UpdateAttackTurn(DeltaTime);
+	UpdateUpperBodyAim(DeltaTime);
 	UpdateCameraCollision(DeltaTime);
 
 	// 바빠서 미뤄둔 기뻐하기 모션 -> 행동 가능해지면 재생
@@ -465,8 +467,86 @@ void APlayerCharacter::FaceMovementInputDirection()
 {
 	if (!CachedMoveInput.IsNearlyZero())
 	{
-		SetActorRotation(CachedMoveInput.Rotation());
+		FaceDirection(CachedMoveInput);
 	}
+}
+
+void APlayerCharacter::FaceDirection(const FVector& Direction, bool bInstant)
+{
+	const FVector Flat = Direction.GetSafeNormal2D();
+	if (Flat.IsNearlyZero())
+	{
+		return;
+	}
+
+	FacingTargetYaw = Flat.Rotation().Yaw;
+	if (bInstant || AttackTurnSpeed <= 0.0f)
+	{
+		bTurningToFacing = false;
+		SetActorRotation(FRotator(0.0f, FacingTargetYaw, 0.0f));
+		return;
+	}
+	bTurningToFacing = true;
+}
+
+FVector APlayerCharacter::GetDesiredFacingDirection() const
+{
+	return bTurningToFacing ? FRotator(0.0f, FacingTargetYaw, 0.0f).Vector() : GetActorForwardVector().GetSafeNormal2D();
+}
+
+void APlayerCharacter::UpdateAttackTurn(float DeltaTime)
+{
+	if (!bTurningToFacing)
+	{
+		return;
+	}
+
+	// 공격이 끝났으면 이동 방향 회전(RotationRate)에게 맡긴다
+	if (!IsAttackingState())
+	{
+		bTurningToFacing = false;
+		return;
+	}
+
+	const FRotator Target(0.0f, FacingTargetYaw, 0.0f);
+	const FRotator NewRot = FMath::RInterpConstantTo(FRotator(0.0f, GetActorRotation().Yaw, 0.0f), Target, DeltaTime, AttackTurnSpeed);
+	SetActorRotation(NewRot);
+
+	if (FMath::Abs(FRotator::NormalizeAxis(NewRot.Yaw - FacingTargetYaw)) < 0.5f)
+	{
+		bTurningToFacing = false;
+	}
+}
+
+void APlayerCharacter::UpdateUpperBodyAim(float DeltaTime)
+{
+	float TargetYaw = 0.0f;
+
+	// 공격 중 + 노린 적이 살아 있으면 -> 몸 정면과 적 방향의 차이만큼 상체를 비튼다
+	const AActor* Target = (IsAttackingState() && CombatComponent) ? CombatComponent->GetAimTarget() : nullptr;
+	if (Target && MaxUpperBodyAimYaw > 0.0f)
+	{
+		const FVector ToTarget = (Target->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+		if (!ToTarget.IsNearlyZero())
+		{
+			const float Delta = FRotator::NormalizeAxis(ToTarget.Rotation().Yaw - GetActorRotation().Yaw);
+			TargetYaw = FMath::Clamp(Delta, -MaxUpperBodyAimYaw, MaxUpperBodyAimYaw);
+		}
+	}
+
+	UpperBodyAimYaw = UpperBodyAimInterpSpeed > 0.0f
+		? FMath::FInterpTo(UpperBodyAimYaw, TargetYaw, DeltaTime, UpperBodyAimInterpSpeed)
+		: TargetYaw;
+}
+
+float APlayerCharacter::GetLocomotionDirection() const
+{
+	const FVector Vel = GetVelocity().GetSafeNormal2D();
+	if (Vel.IsNearlyZero())
+	{
+		return 0.0f;
+	}
+	return FRotator::NormalizeAxis(Vel.Rotation().Yaw - GetActorRotation().Yaw);
 }
 
 void APlayerCharacter::AddInvincibleLock()
@@ -501,14 +581,52 @@ void APlayerCharacter::OnDodge()
 		CombatComponent->CancelAttack();
 	}
 
-	// 입력 방향으로 구른다 (입력이 없으면 바라보는 방향)
-	FaceMovementInputDirection();
-
-	float DashSpeed = DodgeDashSpeed;
-
-	if (DodgeMontage)
+	// 백스텝인지 결정: 백스텝 몽타주가 있고 + (항상 백스텝 / 방향키 없음 / 몸 기준 뒤쪽 입력)
+	const FVector Facing = GetActorForwardVector().GetSafeNormal2D();
+	bool bBackstep = bAlwaysBackstep;   // 항상 백스텝이면 몽타주 유무와 상관없이 뒤로
+	if (!bBackstep && DodgeBackMontage)
 	{
-		if (!PlayActionMontage(DodgeMontage, ECharacterState::Dodging))
+		if (CachedMoveInput.IsNearlyZero())
+		{
+			bBackstep = true;
+		}
+		else
+		{
+			const float CosAngle = FVector::DotProduct(Facing, CachedMoveInput.GetSafeNormal2D());
+			bBackstep = CosAngle <= FMath::Cos(FMath::DegreesToRadians(DodgeBackAngle));
+		}
+	}
+
+	FVector DashDir;
+	float DashSpeed;
+	float DashDuration;
+	UAnimMontage* MontageToPlay;
+
+	if (bBackstep)
+	{
+		// 몸은 그대로 두고 뒤로 물러난다
+		bTurningToFacing = false;
+		DashDir = -Facing;
+		DashSpeed = DodgeBackDashSpeed > 0.0f ? DodgeBackDashSpeed : DodgeDashSpeed;
+		DashDuration = DodgeBackDashDuration > 0.0f ? DodgeBackDashDuration : DodgeDashDuration;
+		MontageToPlay = DodgeBackMontage ? DodgeBackMontage.Get() : DodgeMontage.Get();
+	}
+	else
+	{
+		// 입력 방향으로 구른다 (입력이 없으면 바라보는 방향). 회피는 즉시 돌아야 한다.
+		if (!CachedMoveInput.IsNearlyZero())
+		{
+			FaceDirection(CachedMoveInput, true);
+		}
+		DashDir = GetActorForwardVector();
+		DashSpeed = DodgeDashSpeed;
+		DashDuration = DodgeDashDuration;
+		MontageToPlay = DodgeMontage;
+	}
+
+	if (MontageToPlay)
+	{
+		if (!PlayActionMontage(MontageToPlay, ECharacterState::Dodging))
 		{
 			return;
 		}
@@ -527,7 +645,7 @@ void APlayerCharacter::OnDodge()
 			{
 				ReturnToIdle();
 			}
-		}), DodgeDashDuration, false);
+		}), DashDuration, false);
 
 		// 모션이 없으면 루트모션도 없으니 반드시 밀어준다
 		if (DashSpeed <= 0.0f)
@@ -555,7 +673,7 @@ void APlayerCharacter::OnDodge()
 	//    지금은 땅을 따라 일정 속도로 이동시킨다.
 	if (DashSpeed > 0.0f)
 	{
-		StartDodgeDash(GetActorForwardVector(), DashSpeed, DodgeDashDuration);
+		StartDodgeDash(DashDir, DashSpeed, DashDuration);
 	}
 }
 
