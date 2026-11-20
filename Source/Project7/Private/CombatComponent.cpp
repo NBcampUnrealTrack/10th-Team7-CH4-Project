@@ -270,7 +270,7 @@ bool UCombatComponent::StartAttack(const FAttackData& InData, ECharacterState St
 
 		// 근처(판정 거리의 2배)에 보이는 적이 있으면 그쪽으로 돌려서 때린다
 		const float MeleeAimRange = (Data.HitForwardOffset + Data.HitRadius) * 2.0f;
-		if (AActor* Target = FindAutoAimTarget(Char->GetActorLocation(), Char->GetActorForwardVector(), MeleeAimRange))
+		if (AActor* Target = FindAutoAimTarget(Char->GetActorLocation(), Char->GetDesiredFacingDirection(), MeleeAimRange))
 		{
 			AimTarget = Target;
 			FaceTowards(Target->GetActorLocation() - Char->GetActorLocation());
@@ -285,7 +285,7 @@ bool UCombatComponent::StartAttack(const FAttackData& InData, ECharacterState St
 	// 범위 표시 + BP 이벤트
 	const float Range = Data.ProjectileClass ? Data.MaxRange : Data.HitForwardOffset + Data.HitRadius;
 	ShowIndicators(AimTarget.Get(), Range);
-	OnAttackAimed.Broadcast(AimTarget.Get(), Data.ProjectileClass ? AimDirection : Char->GetActorForwardVector(), Range);
+	OnAttackAimed.Broadcast(AimTarget.Get(), Data.ProjectileClass ? AimDirection : Char->GetDesiredFacingDirection(), Range);
 
 	// 몽타주에 Attack Hit 노티파이가 없으면 발사 타이밍을 알 수 없으니 바로 쏜다 (테스트용)
 	if (Data.ProjectileClass && !MontageHasAttackHitNotify(Data.Montage))
@@ -626,6 +626,12 @@ FVector UCombatComponent::GetMuzzleLocation() const
 
 void UCombatComponent::FaceTowards(const FVector& Direction) const
 {
+	if (APlayerCharacter* Char = GetOwnerCharacter())
+	{
+		Char->FaceDirection(Direction);   // AttackTurnSpeed 로 부드럽게 회전
+		return;
+	}
+
 	AActor* Owner = GetOwner();
 	const FVector Flat = Direction.GetSafeNormal2D();
 	if (Owner && !Flat.IsNearlyZero())
@@ -795,7 +801,10 @@ FVector UCombatComponent::GetHitLocation() const
 	}
 
 	// 아니면 캐릭터 정면 일정 거리
-	return Char->GetActorLocation() + Char->GetActorForwardVector() * CurrentAttack.HitForwardOffset;
+	// 아직 공격 방향으로 도는 중이어도 판정은 노린 방향으로 나간다
+	const APlayerCharacter* Player = Cast<APlayerCharacter>(Char);
+	const FVector Facing = Player ? Player->GetDesiredFacingDirection() : Char->GetActorForwardVector();
+	return Char->GetActorLocation() + Facing * CurrentAttack.HitForwardOffset;
 }
 
 void UCombatComponent::BeginHitWindow()
