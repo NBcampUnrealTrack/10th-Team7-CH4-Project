@@ -122,8 +122,6 @@ protected:
 	/* ================= 도감 보너스 단계 ================= */
 
 	// 낮은 단계부터 순서대로 넣어주세요.
-	// 기본값: 20 / 40 / 60 / 80 / 100% 마다 스탯 +10%
-	// (스킬 강화는 스테이지 도감 80% 방식. 원하면 단계의 Skill Upgrade 로 도감 진행률 강화도 가능)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Stat|Bonus")
 	TArray<FGuideStatBonus> GuideBonuses;
 
