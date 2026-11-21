@@ -57,6 +57,18 @@ UConfirmPopupWidget::UConfirmPopupWidget(
             "QuitContents",
             "저장하지 않은 진행 상황은 모두 사라집니다."
         );
+
+    StageTravelContent.Title =
+        LOCTEXT(
+            "StageTravelTitle",
+            "선택한 탐험지로 이동하시겠습니까?"
+        );
+
+    StageTravelContent.Contents =
+        LOCTEXT(
+            "StageTravelContents",
+            "선택한 탐험지로 이동합니다."
+        );
 }
 
 void UConfirmPopupWidget::NativeOnInitialized()
@@ -134,6 +146,9 @@ const FMenuConfirmContent& UConfirmPopupWidget::GetContent(
 
     case EMenuConfirmAction::Quit:
         return QuitContent;
+
+    case EMenuConfirmAction::StageTravel:
+        return StageTravelContent;
 
     default:
         return SaveContent;
