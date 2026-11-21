@@ -149,12 +149,17 @@ void ATitlePlayerController::HandleLoadingCoverFinished()
         );
     }
 
-    // 검은 화면 뒤의 타이틀을 정리한다.
     if (IsValid(TitleWidget.Get()))
     {
         TitleWidget->RemoveFromParent();
         TitleWidget = nullptr;
     }
+
+    // 타이틀의 UI 전용 입력을 게임 입력으로 복원한다.
+    FInputModeGameOnly InputMode;
+    SetInputMode(InputMode);
+
+    bShowMouseCursor = false;
 
     UE_LOG(
         LogTemp,
