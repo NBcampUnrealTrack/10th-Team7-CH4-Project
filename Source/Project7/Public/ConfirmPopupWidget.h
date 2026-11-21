@@ -17,7 +17,10 @@ enum class EMenuConfirmAction : uint8
     Load        UMETA(DisplayName = "Load"),
     Sanctuary   UMETA(DisplayName = "Sanctuary"),
     Title       UMETA(DisplayName = "Title"),
-    Quit        UMETA(DisplayName = "Quit")
+    Quit        UMETA(DisplayName = "Quit"),
+
+    // 스테이지 선택 화면에서 이동 확인.
+    StageTravel UMETA(DisplayName = "Stage Travel")
 };
 
 // 작업별로 표시할 이미지와 문구.
@@ -91,20 +94,29 @@ protected:
     TObjectPtr<UButton> BTW_No;
 
     // 각 항목은 WBP의 Class Defaults에서 수정한다.
+    // 저장 확인 문구와 아이콘.
     UPROPERTY(EditDefaultsOnly, Category = "Menu|Confirm Content")
     FMenuConfirmContent SaveContent;
 
+    // 불러오기 확인 문구와 아이콘.
     UPROPERTY(EditDefaultsOnly, Category = "Menu|Confirm Content")
     FMenuConfirmContent LoadContent;
 
+    // 성소 이동 확인 문구와 아이콘.
     UPROPERTY(EditDefaultsOnly, Category = "Menu|Confirm Content")
     FMenuConfirmContent SanctuaryContent;
 
+    // 타이틀 화면 이동 확인 문구와 아이콘.
     UPROPERTY(EditDefaultsOnly, Category = "Menu|Confirm Content")
     FMenuConfirmContent TitleContent;
-
+    
+    // 게임 종료 확인 문구와 아이콘.
     UPROPERTY(EditDefaultsOnly, Category = "Menu|Confirm Content")
     FMenuConfirmContent QuitContent;
+
+    // 스테이지 이동 확인 문구와 아이콘.
+    UPROPERTY(EditDefaultsOnly, Category = "Menu|Confirm Content")
+    FMenuConfirmContent StageTravelContent;
 
     // 디자이너에서 확인할 작업 종류.
     UPROPERTY(EditAnywhere, Category = "Menu|Preview")
