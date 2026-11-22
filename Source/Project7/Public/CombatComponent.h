@@ -119,6 +119,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Combat|Buff")
 	float GetDamageBuffRemaining() const;
 
+	// 이번 공격이 노린 적 (자동 조준으로 찾은 대상, 없으면 None)
+	UFUNCTION(BlueprintPure, Category = "Combat")
+	AActor* GetAimTarget() const { return AimTarget.Get(); }
+
 	/* ================= 조회 (UI) ================= */
 
 	UFUNCTION(BlueprintPure, Category = "Combat")

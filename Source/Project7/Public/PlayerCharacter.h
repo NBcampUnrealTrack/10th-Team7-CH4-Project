@@ -104,8 +104,23 @@ public:
 	// 행동 몽타주 재생 + 상태 변경. 몽타주가 끝나면 자동으로 Idle 로 돌아간다.
 	bool PlayActionMontage(UAnimMontage* Montage, ECharacterState NewState, float PlayRate = 1.0f, bool bSuperArmor = false);
 
-	// 이동 입력 방향으로 즉시 회전 (공격/회피 직전)
+	// 이동 입력 방향으로 회전 (공격 직전). AttackTurnSpeed 가 0 보다 크면 부드럽게 돈다.
 	void FaceMovementInputDirection();
+
+	// 공격 방향으로 몸을 돌린다. bInstant = false 면 AttackTurnSpeed 로 부드럽게 돈다.
+	void FaceDirection(const FVector& Direction, bool bInstant = false);
+
+	// 지금 돌아가려는 방향 (돌고 있지 않으면 캐릭터 정면). 판정/조준은 이 방향 기준.
+	FVector GetDesiredFacingDirection() const;
+
+	// 이동 방향과 캐릭터 정면의 각도 (-180 ~ 180). ABP 에서 옆걸음/뒷걸음 블렌드스페이스용.
+	UFUNCTION(BlueprintPure, Category = "Character|Movement")
+	float GetLocomotionDirection() const;
+
+	// 공격 중 상체가 적을 보기 위해 비틀어야 하는 각도 (도, +면 오른쪽). 부드럽게 변하고, 공격이 아니면 0 으로 돌아온다.
+	// ABP 에서 이 값을 척추 뼈 회전(Transform (Modify) Bone)에 나눠 넣으면 된다.
+	UFUNCTION(BlueprintPure, Category = "Character|Combat")
+	float GetUpperBodyAimYaw() const { return UpperBodyAimYaw; }
 
 	// 무적 잠금 (Invincible 노티파이 / 회피 타이머)
 	void AddInvincibleLock();
@@ -311,6 +326,18 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack")
 	bool bKeepFacingWhileAttacking = true;
 
+	// 공격 시작 시 공격 방향으로 도는 속도 (도/초). 0 = 즉시 회전. 1440 이면 180도 도는 데 0.125초.
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack", meta = (ClampMin = "0.0"))
+	float AttackTurnSpeed = 1440.0f;
+
+	// 상체만 적을 향해 비트는 최대 각도 (넘으면 이 각도까지만). 0 = 상체 조준 끄기
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack", meta = (ClampMin = "0.0", ClampMax = "120.0"))
+	float MaxUpperBodyAimYaw = 75.0f;
+
+	// 상체가 목표 각도를 따라가는 빠르기 (클수록 빠름)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack", meta = (ClampMin = "0.0"))
+	float UpperBodyAimInterpSpeed = 12.0f;
+
 	/* ================= 카메라 ================= */
 
 	// 카메라 상하 각도 제한 (아래로 / 위로)
@@ -336,6 +363,26 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge")
 	TObjectPtr<UAnimMontage> DodgeMontage;
+
+	// 뒤로 물러나는 회피(백스텝) 몽타주. 비워두면 백스텝 없이 항상 위 DodgeMontage 로 입력 방향 회피
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge")
+	TObjectPtr<UAnimMontage> DodgeBackMontage;
+
+	// true: 입력과 상관없이 항상 백스텝 (몸은 그대로, 뒤로 물러남)
+	// false: 방향키 없이 누르거나, 몸 정면 기준 뒤쪽(DodgeBackAngle 이상)을 누르면 백스텝 / 나머지는 입력 방향 회피
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge")
+	bool bAlwaysBackstep = true;
+
+	// 이 각도 이상 뒤쪽 입력이면 백스텝 (몸 정면 = 0도, 바로 뒤 = 180도)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0", ClampMax = "180.0"))
+	float DodgeBackAngle = 120.0f;
+
+	// 백스텝 이동 속도 / 시간 (0 이면 일반 회피 값 사용). 이동 거리 = 속도 x 시간
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0"))
+	float DodgeBackDashSpeed = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0"))
+	float DodgeBackDashDuration = 0.0f;
 
 	// 회피 시작부터 무적 시간 (몽타주에 Invincible 노티파이를 쓰면 0 으로)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Action|Dodge", meta = (ClampMin = "0.0"))
@@ -411,6 +458,15 @@ private:
 
 	// BP 에 설정된 "이동 방향으로 회전" 원래 값 (공격이 끝나면 되돌린다)
 	bool bDefaultOrientToMovement = true;
+
+	// 공격 방향으로 부드럽게 도는 중
+	bool bTurningToFacing = false;
+	float FacingTargetYaw = 0.0f;
+	void UpdateAttackTurn(float DeltaTime);
+
+	// 상체 조준 각도
+	float UpperBodyAimYaw = 0.0f;
+	void UpdateUpperBodyAim(float DeltaTime);
 
 	// 질주
 	bool bWantsSprint = false;

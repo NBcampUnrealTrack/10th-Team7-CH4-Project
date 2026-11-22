@@ -1,93 +1,223 @@
 #include "TitlePlayerController.h"
-#include "TitleWidget.h"
-#include "Kismet/KismetSystemLibrary.h"
-#include "Kismet/GameplayStatics.h"
 
-// 타이틀 UI를 생성하고 요청 이벤트와 입력을 설정한다.
+#include "LoadingFadeWidget.h"
+#include "LoadingTransitionSubsystem.h"
+#include "TitleWidget.h"
+
+#include "Engine/GameInstance.h"
+
+#include "Kismet/KismetSystemLibrary.h"
+
 void ATitlePlayerController::BeginPlay()
 {
     Super::BeginPlay();
 
-    // 로컬 플레이어의 컨트롤러에서만 UI를 생성한다.
     if (!IsLocalController())
     {
         return;
     }
 
+    bLoadingTransition = false;
+
     if (TitleWidgetClass)
     {
         TitleWidget = CreateWidget<UTitleWidget>(
-            this, TitleWidgetClass);
+            this,
+            TitleWidgetClass
+        );
 
-        if (TitleWidget)
+        if (IsValid(TitleWidget.Get()))
         {
-            // 화면에 표시하기 전에 시작·종료 요청을 연결한다.
-            TitleWidget->OnStartRequested.AddDynamic(
+            TitleWidget->OnStartRequested.AddUniqueDynamic(
                 this,
-                &ATitlePlayerController::HandleStartRequested);
+                &ATitlePlayerController::HandleStartRequested
+            );
 
-            TitleWidget->OnQuitRequested.AddDynamic(
+            TitleWidget->OnContinueRequested.AddUniqueDynamic(
                 this,
-                &ATitlePlayerController::HandleQuitRequested);
+                &ATitlePlayerController::HandleContinueRequested
+            );
 
-            // 생성한 타이틀 UI를 화면에 표시한다.
+            TitleWidget->OnQuitRequested.AddUniqueDynamic(
+                this,
+                &ATitlePlayerController::HandleQuitRequested
+            );
+
             TitleWidget->AddToViewport();
         }
     }
     else
     {
-        UE_LOG(LogTemp, Warning,
-            TEXT("TitleWidgetClass is not assigned."));
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Title] TitleWidgetClass Missing")
+        );
     }
 
-    // 마우스 커서를 표시하고 UI 입력 모드를 적용한다.
     bShowMouseCursor = true;
 
     FInputModeUIOnly InputMode;
 
-    if (TitleWidget)
+    if (IsValid(TitleWidget.Get()))
     {
-        InputMode.SetWidgetToFocus(TitleWidget->TakeWidget());
+        InputMode.SetWidgetToFocus(
+            TitleWidget->TakeWidget()
+        );
     }
 
     SetInputMode(InputMode);
 }
 
-// 시작 애니메이션 완료 후 게임 입력으로 전환하고 레벨을 연다.
 void ATitlePlayerController::HandleStartRequested()
 {
-    // 이동할 레벨이 지정되어 있는지 확인한다.
-    if (InGameLevel.IsNull())
+    if (bLoadingTransition)
     {
-        UE_LOG(LogTemp, Warning,
-            TEXT("Title: InGameLevel is not assigned."));
         return;
     }
 
-    // 타이틀의 UI 전용 입력 모드를 게임 입력 모드로 전환한다.
-    FInputModeGameOnly InputMode;
-    SetInputMode(InputMode);
+    UGameInstance* GI = GetGameInstance();
 
-    // 게임에서는 마우스로 카메라를 조작하므로 커서를 숨긴다.
-    bShowMouseCursor = false;
+    ULoadingTransitionSubsystem* Loading = GI
+        ? GI->GetSubsystem<ULoadingTransitionSubsystem>()
+        : nullptr;
 
-    // 타이틀 UI를 화면에서 제거한다.
-    if (TitleWidget)
+    if (!IsValid(Loading))
     {
-        TitleWidget->RemoveFromParent();
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Title] Loading Subsystem Missing")
+        );
+
+        FinishTitleRequest(false);
+        return;
     }
 
-    // 지정된 인게임 레벨을 연다.
-    UGameplayStatics::OpenLevelBySoftObjectPtr(
-        this,
-        InGameLevel
+    bLoadingTransition = true;
+
+    // 새 게임 초기화는 로딩 시스템이 실행한다.
+    const bool bStarted = Loading->BeginNewGame(
+        InGameLevel,
+        LoadingFadeWidgetClass
     );
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Title] New Game Transition Accepted: %d"),
+        bStarted
+    );
+
+    FinishTitleRequest(bStarted);
 }
 
-// 종료 애니메이션이 완료된 뒤 호출된다.
+void ATitlePlayerController::HandleContinueRequested()
+{
+    if (bLoadingTransition)
+    {
+        return;
+    }
+
+    UGameInstance* GI = GetGameInstance();
+
+    ULoadingTransitionSubsystem* Loading = GI
+        ? GI->GetSubsystem<ULoadingTransitionSubsystem>()
+        : nullptr;
+
+    if (!IsValid(Loading))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Title] Loading Subsystem Missing")
+        );
+
+        FinishTitleRequest(false);
+        return;
+    }
+
+    bLoadingTransition = true;
+
+    // Continue는 StartNewGame을 호출하지 않는다.
+    // 저장된 맵과 위치로 복원한다.
+    const bool bStarted = Loading->BeginSavedGameLoad(
+        LoadingFadeWidgetClass
+    );
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Title] Continue Transition Accepted: %d"),
+        bStarted
+    );
+
+    FinishTitleRequest(bStarted);
+}
+
+void ATitlePlayerController::FinishTitleRequest(bool bStarted)
+{
+    if (!bStarted)
+    {
+        bLoadingTransition = false;
+
+        if (IsValid(TitleWidget.Get()))
+        {
+            TitleWidget->RestoreAfterTransitionFailure();
+
+            FInputModeUIOnly InputMode;
+
+            InputMode.SetWidgetToFocus(
+                TitleWidget->TakeWidget()
+            );
+
+            SetInputMode(InputMode);
+        }
+
+        bShowMouseCursor = true;
+
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Title] Transition Failed - Title Input Restored")
+        );
+
+        return;
+    }
+
+    // 로딩 화면이 준비된 다음 타이틀 UI를 제거한다.
+    if (IsValid(TitleWidget.Get()))
+    {
+        TitleWidget->OnStartRequested.RemoveDynamic(
+            this,
+            &ATitlePlayerController::HandleStartRequested
+        );
+
+        TitleWidget->OnContinueRequested.RemoveDynamic(
+            this,
+            &ATitlePlayerController::HandleContinueRequested
+        );
+
+        TitleWidget->OnQuitRequested.RemoveDynamic(
+            this,
+            &ATitlePlayerController::HandleQuitRequested
+        );
+
+        TitleWidget->RemoveFromParent();
+        TitleWidget = nullptr;
+    }
+
+    // 로딩 서브시스템이 지정한 입력 모드를 유지한다.
+    bShowMouseCursor = false;
+}
+
 void ATitlePlayerController::HandleQuitRequested()
 {
-    // 실제 종료는 위젯 대신 컨트롤러에서 처리한다.
+    if (bLoadingTransition)
+    {
+        return;
+    }
+
     UKismetSystemLibrary::QuitGame(
         this,
         this,
