@@ -1,12 +1,7 @@
-// Fill out your copyright notice in the Description page of Project Settings.
-
-
 #include "LoadingTransitionSubsystem.h"
 
-#include "LoadingTransitionSubsystem.h"
-
-#include "A7GameInstance.h"
 #include "A7FieldGuideComponent.h"
+#include "A7GameInstance.h"
 #include "LoadingFadeWidget.h"
 
 #include "Components/Image.h"
@@ -26,8 +21,8 @@
 #include "Styling/CoreStyle.h"
 #include "UObject/UObjectGlobals.h"
 
-#include "Widgets/SOverlay.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/SOverlay.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Text/STextBlock.h"
@@ -37,8 +32,7 @@ void ULoadingTransitionSubsystem::Initialize(
 {
     Super::Initialize(Collection);
 
-    // 기존 GameInstance를 수정하지 않고
-    // 엔진의 맵 로딩 완료 알림을 구독한다.
+    // 맵 이동이 완료됐을 때 새 World를 전달받는다.
     PostLoadMapHandle =
         FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(
             this,
@@ -61,12 +55,13 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
     FName LevelName,
     TSubclassOf<ULoadingFadeWidget> WidgetClass)
 {
+    // 이미 이동 중이거나 로딩 위젯이 없으면 시작하지 않는다.
     if (bTransitionActive || !WidgetClass)
     {
         return false;
     }
 
-    // 이번 기능은 성소의 세 목적지만 허용한다.
+    // 성소에서 선택할 수 있는 목적지만 허용한다.
     if (LevelName != FName(TEXT("MainLevel")) &&
         LevelName != FName(TEXT("DesertLevel")) &&
         LevelName != FName(TEXT("boss")))
@@ -92,7 +87,8 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
 
     APawn* Pawn = IsValid(PC) ? PC->GetPawn() : nullptr;
 
-    if (!IsValid(Instance) ||
+    if (!IsValid(World) ||
+        !IsValid(Instance) ||
         !IsValid(PC) ||
         !IsValid(Pawn) ||
         !GI->GetGameViewportClient())
@@ -106,14 +102,14 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         return false;
     }
 
-    // 성소에서 선택하는 정상 입장에만 사용한다.
+    // 이 함수는 성소에서 스테이지로 출발할 때만 사용한다.
     if (UGameplayStatics::GetCurrentLevelName(World, true)
         != TEXT("holyplace"))
     {
         return false;
     }
 
-    // UI 외부에서도 요청할 수 있으므로 해금 여부를 재검사한다.
+    // UI 표시와 별개로 실제 이동 시에도 보스 해금을 검사한다.
     if (LevelName == FName(TEXT("boss")) &&
         !Instance->IsBossUnlocked())
     {
@@ -143,8 +139,35 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         return false;
     }
 
-    // 저장 복원·성소 자동 저장과 일반 입장이 겹치지 않게 한다.
-    // 상태를 임의로 false로 바꾸지 않고 요청을 거절한다.
+    // 성소에서 불러오면 처리할 몬스터가 없어도
+    // 몬스터 복원 대기 상태가 남을 수 있다.
+    //
+    // 플레이어 복원이 끝났고 처치 기록도 비어 있는 경우에만
+    // 기존 시스템의 완료 함수를 호출한다.
+    //
+    // 처치 기록을 삭제하거나 포션 수량을 변경하지 않는다.
+    const bool bCanFinishSanctuaryMonsterRestore =
+        Instance->bPendingMonsterRestore &&
+        !Instance->bPendingContinueRestore &&
+        !Instance->bPendingHealthRestore &&
+        !Instance->bPendingPotionRestore &&
+        !Instance->bPendingSanctuaryAutoSave &&
+        Instance->IsPotionStateRestoredForCurrentPlayer() &&
+        Instance->CurrentDeadMonsterIDs.IsEmpty();
+
+    if (bCanFinishSanctuaryMonsterRestore)
+    {
+        if (Instance->CompleteMonsterRestore())
+        {
+            UE_LOG(
+                LogTemp,
+                Log,
+                TEXT("[Loading] Sanctuary Monster Restore Finalized")
+            );
+        }
+    }
+
+    // 아직 복원이나 자동 저장이 진행 중이면 이동하지 않는다.
     if (Instance->bPendingContinueRestore ||
         Instance->bPendingMonsterRestore ||
         Instance->bPendingSanctuaryAutoSave)
@@ -152,7 +175,13 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         UE_LOG(
             LogTemp,
             Warning,
-            TEXT("[Loading] Stage Travel Blocked: System Busy")
+            TEXT(
+                "[Loading] Stage Travel Blocked: System Busy "
+                "| Continue=%d Monster=%d AutoSave=%d"
+            ),
+            Instance->bPendingContinueRestore,
+            Instance->bPendingMonsterRestore,
+            Instance->bPendingSanctuaryAutoSave
         );
 
         return false;
@@ -179,8 +208,7 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         return false;
     }
 
-    // 기존 시스템의 공개 함수로 포션 이동 준비를 한다.
-    // 준비 실패 시 맵을 열지 않는다.
+    // 현재 포션 상태를 기존 시스템의 맵 이동 절차로 전달한다.
     if (!Instance->PreparePotionForLevelTravel())
     {
         ClearFadeWidget();
@@ -194,11 +222,10 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         return false;
     }
 
-    // 정상 입장에서는 기존 시스템 규칙에 따라
-    // 이전 몬스터 사망 기록을 정리한다.
+    // 일반 스테이지 재진입에 필요한 몬스터 상태를 준비한다.
     if (!Instance->PrepareMonstersForNormalStageEntry())
     {
-        // 아직 맵을 이동하지 않았으므로 포션 이동 준비를 취소한다.
+        // 이동을 시작하지 못했으므로 포션 이동 예약도 취소한다.
         Instance->CancelPotionLevelTravel();
         ClearFadeWidget();
 
@@ -211,7 +238,7 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         return false;
     }
 
-    // 현재 도감 데이터를 기존 GameInstance에 전달한다.
+    // 현재 도감 정보를 다음 맵에서도 사용할 수 있게 보관한다.
     if (UA7FieldGuideComponent* FieldGuide =
         Pawn->FindComponentByClass<UA7FieldGuideComponent>())
     {
@@ -228,10 +255,10 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
 
     FadeWidget->AddToViewport(1000);
 
-    // 게임 전체를 Pause하지 않는다.
-    // 도착 후 기존 복원 타이머가 실행되어야 하기 때문이다.
+    // 로딩 중 캐릭터 입력과 이동을 막는다.
     BlockCurrentInput();
 
+    // OP 애니메이션이 끝나면 실제 맵 이동을 실행한다.
     FadeWidget->PlayCover();
 
     return true;
@@ -251,11 +278,12 @@ void ULoadingTransitionSubsystem::BlockCurrentInput()
         return;
     }
 
-    // 반복 확인 중 같은 Controller에 입력 차단을 누적하지 않는다.
+    // 같은 Controller에 입력 잠금이 중복 누적되지 않게 한다.
     if (BlockedController.Get() != PC)
     {
         PC->SetIgnoreMoveInput(true);
         PC->SetIgnoreLookInput(true);
+
         BlockedController = PC;
     }
 
@@ -281,7 +309,7 @@ void ULoadingTransitionSubsystem::BlockCurrentInput()
 
 void ULoadingTransitionSubsystem::RestoreCurrentInput()
 {
-    // 이 시스템이 추가한 입력 차단 한 번만 해제한다.
+    // 이 서브시스템에서 추가한 입력 잠금을 해제한다.
     if (APlayerController* PC = BlockedController.Get())
     {
         PC->SetIgnoreMoveInput(false);
@@ -300,6 +328,7 @@ void ULoadingTransitionSubsystem::RestoreCurrentInput()
     if (IsValid(PC))
     {
         FInputModeGameOnly InputMode;
+
         PC->SetInputMode(InputMode);
         PC->bShowMouseCursor = false;
     }
@@ -307,15 +336,18 @@ void ULoadingTransitionSubsystem::RestoreCurrentInput()
 
 void ULoadingTransitionSubsystem::ShowStaticCover()
 {
-    UGameViewportClient* Viewport =
-        GetGameInstance()->GetGameViewportClient();
+    UGameInstance* GI = GetGameInstance();
 
-    if (!Viewport)
+    UGameViewportClient* Viewport = GI
+        ? GI->GetGameViewportClient()
+        : nullptr;
+
+    if (!Viewport || !IsValid(FadeWidget.Get()))
     {
         return;
     }
 
-    // OP 완료 시 표시 중인 이미지와 문구를 복사한다.
+    // 로딩 위젯에 설정된 캐릭터 이미지와 텍스트를 가져온다.
     CharacterBrush = FSlateBrush();
     LoadingText = FText::FromString(TEXT("Now Loading..."));
 
@@ -331,9 +363,8 @@ void ULoadingTransitionSubsystem::ShowStaticCover()
         LoadingText = Text->GetText();
     }
 
-    // 실제 맵 로딩 구간은 움직이지 않는 고정 화면으로 표시한다.
-    // 일반 UMG 위젯을 출발 맵째로 유지하지 않으므로
-    // 이전 World가 남는 문제를 피한다.
+    // 맵 이동 중 기존 World의 UMG가 제거되어도
+    // 검은 화면이 유지되도록 Viewport에 Slate 화면을 표시한다.
     StaticCover =
         SNew(SOverlay)
 
@@ -403,10 +434,9 @@ void ULoadingTransitionSubsystem::HandleCoverFinished()
         return;
     }
 
-    // 맵을 열기 전에 고정 검은 화면을 먼저 올린다.
+    // 기존 로딩 위젯을 제거하기 전에 검은 덮개부터 표시한다.
     ShowStaticCover();
 
-    // 출발 맵을 참조하는 UMG와 입력 참조를 정리한다.
     ClearFadeWidget();
     RestoreCurrentInput();
 
@@ -419,7 +449,6 @@ void ULoadingTransitionSubsystem::HandleCoverFinished()
         *TargetPackageName
     );
 
-    // 맵 이동은 이 한 곳에서만 실행한다.
     UGameplayStatics::OpenLevel(
         GetGameInstance(),
         FName(*TargetPackageName)
@@ -437,12 +466,12 @@ void ULoadingTransitionSubsystem::HandlePostLoadMap(
         return;
     }
 
-    // 다른 PIE 세션이나 다른 맵의 완료 알림은 무시한다.
+    // 다른 맵의 로딩 완료 알림은 처리하지 않는다.
     if (LoadedWorld->GetOutermost()->GetName()
         != TargetPackageName)
     {
-        // PIE에서는 패키지 이름에 접두사가 붙으므로
-        // 접두사를 제거한 짧은 맵 이름도 비교한다.
+        // PIE에서는 맵 이름에 접두사가 붙으므로
+        // 접두사를 제거한 짧은 이름으로도 비교한다.
         const FString ExpectedName =
             FPackageName::GetShortName(TargetPackageName);
 
@@ -457,10 +486,10 @@ void ULoadingTransitionSubsystem::HandlePostLoadMap(
     DestinationWorld = LoadedWorld;
     ReadyAttemptCount = 0;
 
-    // 새 Controller가 생겼다면 즉시 입력을 막는다.
+    // 새 맵의 Controller 입력도 잠근다.
     BlockCurrentInput();
 
-    // 기존 GameMode의 복원 타이머가 동작하도록 기다린다.
+    // 맵이 열린 뒤 플레이어와 포션 복원이 끝났는지 확인한다.
     LoadedWorld->GetTimerManager().SetTimer(
         ReadyTimerHandle,
         this,
@@ -481,8 +510,7 @@ void ULoadingTransitionSubsystem::CheckDestinationReady()
 
     BlockCurrentInput();
 
-    // 무한 검은 화면을 막는 오류 처리.
-    // 시스템 상태나 저장 데이터를 임의로 초기화하지 않는다.
+    // 준비 상태가 끝나지 않을 경우 무한 대기를 방지한다.
     ++ReadyAttemptCount;
 
     if (ReadyAttemptCount > 300)
@@ -511,14 +539,14 @@ void ULoadingTransitionSubsystem::CheckDestinationReady()
         return;
     }
 
-    // 기존 시스템이 실제로 포션을 현재 Pawn에 복원했는지 확인한다.
+    // 기존 시스템이 새 플레이어의 포션 복원을 끝낼 때까지 기다린다.
     if (Instance->bPendingPotionRestore ||
         !Instance->IsPotionStateRestoredForCurrentPlayer())
     {
         return;
     }
 
-    // 현재 요청된 일반 Level Streaming 작업도 기다린다.
+    // 일반 Level Streaming의 상태 변경이 끝날 때까지 기다린다.
     for (ULevelStreaming* Streaming : World->GetStreamingLevels())
     {
         if (IsValid(Streaming) &&
@@ -530,7 +558,7 @@ void ULoadingTransitionSubsystem::CheckDestinationReady()
 
     World->GetTimerManager().ClearTimer(ReadyTimerHandle);
 
-    // 출발 맵의 위젯을 재사용하지 않고 새 맵에서 새로 만든다.
+    // 목적지의 새 Controller를 소유자로 로딩 위젯을 다시 만든다.
     FadeWidget = CreateWidget<ULoadingFadeWidget>(
         PC,
         FadeWidgetClass
@@ -557,7 +585,7 @@ void ULoadingTransitionSubsystem::CheckDestinationReady()
         &ULoadingTransitionSubsystem::HandleRevealFinished
     );
 
-    // 새 위젯이 완전히 검은 상태로 준비된 다음 고정 화면을 제거한다.
+    // 새 UMG가 검은 화면을 덮은 다음 임시 Slate 덮개를 제거한다.
     RemoveStaticCover();
 
     BlockCurrentInput();
