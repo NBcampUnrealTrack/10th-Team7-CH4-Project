@@ -2,8 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
-#include "BasicHUDWidget.generated.h"
+#include "TimerManager.h"
 
+// generated.h는 반드시 마지막 include여야 한다.
+#include "BasicHUDWidget.generated.h"
 
 // 실제 헤더는 cpp에서 포함하고 클래스 이름만 알린다.
 class UPotionSlotWidget;
@@ -15,6 +17,7 @@ class UProgressBar;
 class UHealthComponent;
 class UPotionComponent;
 class UInteractionComponent;
+class UCanvasPanel;
 
 // HUD에 전달된 데이터를 각 위젯에 표시한다.
 // 실제 포션 횟수 계산과 회복은 외부 시스템이 담당한다.
@@ -139,4 +142,29 @@ protected:
 
     // 최초 상태를 전달받았는지 확인한다.
     bool bPotionStateInitialized = false;
+
+    private:
+        // 보스 체력바 배경과 게이지를 함께 표시하거나 숨긴다.
+        UPROPERTY(meta = (BindWidget))
+        TObjectPtr<UCanvasPanel> CV_BOSS_HP;
+
+        UPROPERTY(meta = (BindWidget))
+        TObjectPtr<UProgressBar> PB_BOSS_HP_Purple;
+
+        // 플레이어 체력과 구분하여 보스 체력을 보관한다.
+        UPROPERTY(Transient)
+        TObjectPtr<UHealthComponent> BossHealthComponent;
+
+        // HUD보다 보스가 늦게 생성되어도 연결할 수 있도록 확인한다.
+        FTimerHandle BossHealthCheckTimer;
+
+        void FindAndConnectBossHealth();
+
+        UFUNCTION()
+        void HandleBossHealthChanged(
+            float CurrentHP,
+            float MaxHP,
+            float Delta);
+
+        void RefreshBossHealthBar();
 };

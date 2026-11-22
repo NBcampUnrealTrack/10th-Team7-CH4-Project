@@ -34,6 +34,9 @@
 
 #include "WorldPartition/WorldPartitionSubsystem.h"
 
+#include "MonsterBase.h"
+#include "EngineUtils.h"
+
 void ULoadingTransitionSubsystem::Initialize(
     FSubsystemCollectionBase& Collection)
 {
@@ -1101,21 +1104,6 @@ void ULoadingTransitionSubsystem::CheckDestinationReady()
         }
     }
 
-    if (bLoadingSavedGame && Instance->bPendingMonsterRestore)
-    {
-        if (Instance->CurrentDeadMonsterIDs.IsEmpty())
-        {
-            // 적용할 처치 기록이 없으면 몬스터 복원 대기를 완료한다.
-            Instance->CompleteMonsterRestore();
-        }
-        else
-        {
-            // 처치 기록이 있으면 실제 복원 담당 코드가
-            // CompleteMonsterRestore를 호출할 때까지 기다린다.
-            WaitForNextCheck();
-            return;
-        }
-    }
 
     // 일반 서브레벨의 로딩·표시 변경 완료를 확인한다.
     for (ULevelStreaming* Streaming : World->GetStreamingLevels())
@@ -1138,6 +1126,59 @@ void ULoadingTransitionSubsystem::CheckDestinationReady()
             return;
         }
     }
+
+    // 맵 스트리밍이 끝난 뒤 몬스터 사망 상태 복원을 확인한다.
+    if (bLoadingSavedGame && Instance->bPendingMonsterRestore)
+    {
+        const FName StageID(
+            *UGameplayStatics::GetCurrentLevelName(World, true));
+
+        for (TActorIterator<AMonsterBase> It(World); It; ++It)
+        {
+            AMonsterBase* Monster = *It;
+
+            // 이미 제거 중인 몬스터는 복원이 적용된 것으로 본다.
+            if (!IsValid(Monster) ||
+                Monster->IsActorBeingDestroyed())
+            {
+                continue;
+            }
+
+            const FName InstanceID =
+                Monster->GetMonsterInstanceID();
+
+            if (InstanceID.IsNone())
+            {
+                continue;
+            }
+
+            // MonsterBase가 사용하는 것과 같은 저장용 ID를 만든다.
+            const FName RecordID =
+                Instance->MakeStageMonsterID(StageID, InstanceID);
+
+            // 저장상 죽은 몬스터가 아직 월드에 남아 있으면 기다린다.
+            if (Instance->IsMonsterDead(RecordID))
+            {
+                WaitForNextCheck();
+                return;
+            }
+        }
+
+        // 저장상 죽은 몬스터가 현재 로드된 월드에서 제거되었다.
+        // 살아 있어야 하는 몬스터는 그대로 유지한다.
+        if (!Instance->CompleteMonsterRestore())
+        {
+            WaitForNextCheck();
+            return;
+        }
+
+        UE_LOG(
+            LogTemp,
+            Log,
+            TEXT("[Loading] Monster Restore Verified"));
+    }
+
+    // 이 아래의 기존 준비 시간 검사와 ED 재생 코드는 유지한다.
 
     // 모든 조건이 0.5초 동안 유지된 뒤 ED를 실행한다.
     const double Now = World->GetRealTimeSeconds();

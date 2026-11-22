@@ -9,6 +9,12 @@
 #include "InteractionComponent.h"
 #include "GameFramework/Actor.h"
 
+#include "Components/CanvasPanel.h"
+#include "MonsterBossMage.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
+
 
 
 // 포션 칸을 왼쪽부터 순서대로 배열에 등록한다.
@@ -123,6 +129,31 @@ void UBasicHUDWidget::NativeConstruct()
 {
     Super::NativeConstruct();
 
+    // 기본적으로 보스 UI 전체를 숨긴다.
+    if (CV_BOSS_HP)
+    {
+        CV_BOSS_HP->SetVisibility(ESlateVisibility::Collapsed);
+    }
+
+    if (UWorld* World = GetWorld())
+    {
+        World->GetTimerManager().ClearTimer(BossHealthCheckTimer);
+
+        // 보스룸에서만 보스 검색을 실행한다.
+        if (UGameplayStatics::GetCurrentLevelName(this, true)
+            == TEXT("boss"))
+        {
+            World->GetTimerManager().SetTimer(
+                BossHealthCheckTimer,
+                this,
+                &UBasicHUDWidget::FindAndConnectBossHealth,
+                0.2f,
+                true);
+
+            FindAndConnectBossHealth();
+        }
+    }
+
     // 도감 상호작용 이벤트를 다시 연결한다.
     if (IsValid(GuideInteractionComponent))
     {
@@ -155,6 +186,22 @@ void UBasicHUDWidget::NativeDestruct()
     // 화면에서 제거된 HUD의 이벤트 연결을 해제한다.
     if (IsValid(GuideInteractionComponent))
     {
+
+        // HUD가 제거될 때 보스 검색과 이벤트 연결을 정리한다.
+        if (UWorld* World = GetWorld())
+        {
+            World->GetTimerManager().ClearTimer(BossHealthCheckTimer);
+        }
+
+        if (IsValid(BossHealthComponent.Get()))
+        {
+            BossHealthComponent->OnHealthChanged.RemoveDynamic(
+                this,
+                &UBasicHUDWidget::HandleBossHealthChanged);
+        }
+
+        BossHealthComponent = nullptr;
+
         GuideInteractionComponent->OnInteractionTargetChanged.RemoveDynamic(
             this,
             &UBasicHUDWidget::HandleInteractionTargetChanged
@@ -366,4 +413,112 @@ void UBasicHUDWidget::HandleGeneralInteractionFocusChanged(
     const FText& Prompt)
 {
     RefreshInteractionPrompt();
+}
+
+void UBasicHUDWidget::FindAndConnectBossHealth()
+{
+    UWorld* World = GetWorld();
+
+    if (!IsValid(World))
+    {
+        return;
+    }
+
+    // 보스룸 밖에서는 배경을 포함한 전체 UI를 숨긴다.
+    if (UGameplayStatics::GetCurrentLevelName(this, true)
+        != TEXT("boss"))
+    {
+        if (CV_BOSS_HP)
+        {
+            CV_BOSS_HP->SetVisibility(ESlateVisibility::Collapsed);
+        }
+        return;
+    }
+
+    // 이미 연결한 보스가 유효하면 현재 상태만 반영한다.
+    if (IsValid(BossHealthComponent.Get()))
+    {
+        RefreshBossHealthBar();
+        return;
+    }
+
+    // 보스가 없거나 아직 생성되지 않았다면 숨긴다.
+    if (CV_BOSS_HP)
+    {
+        CV_BOSS_HP->SetVisibility(ESlateVisibility::Collapsed);
+    }
+
+    // MonsterBossMage와 그 자식 Blueprint를 검색한다.
+    for (TActorIterator<AMonsterBossMage> It(World); It; ++It)
+    {
+        AMonsterBossMage* Boss = *It;
+
+        if (!IsValid(Boss) ||
+            Boss->IsActorBeingDestroyed() ||
+            !Boss->HasActorBegunPlay())
+        {
+            continue;
+        }
+
+        UHealthComponent* BossHealth =
+            Boss->FindComponentByClass<UHealthComponent>();
+
+        if (!IsValid(BossHealth) || BossHealth->IsDead())
+        {
+            continue;
+        }
+
+        BossHealthComponent = BossHealth;
+
+        // 피해·회복 시 실제 체력으로 게이지를 갱신한다.
+        BossHealthComponent->OnHealthChanged.AddUniqueDynamic(
+            this,
+            &UBasicHUDWidget::HandleBossHealthChanged);
+
+        RefreshBossHealthBar();
+
+        UE_LOG(
+            LogTemp,
+            Log,
+            TEXT("[BossHUD] Connected: %s"),
+            *Boss->GetName());
+
+        break;
+    }
+}
+
+void UBasicHUDWidget::HandleBossHealthChanged(
+    float CurrentHP,
+    float MaxHP,
+    float Delta)
+{
+    RefreshBossHealthBar();
+}
+
+void UBasicHUDWidget::RefreshBossHealthBar()
+{
+    const bool bShowBossHealth =
+        UGameplayStatics::GetCurrentLevelName(this, true)
+        == TEXT("boss") &&
+        IsValid(BossHealthComponent.Get()) &&
+        !BossHealthComponent->IsDead();
+
+    if (PB_BOSS_HP_Purple)
+    {
+        const float Ratio = IsValid(BossHealthComponent.Get())
+            ? BossHealthComponent->GetHPRatio()
+            : 0.0f;
+
+        PB_BOSS_HP_Purple->SetPercent(
+            FMath::Clamp(Ratio, 0.0f, 1.0f));
+    }
+
+    if (CV_BOSS_HP)
+    {
+        // 표시 중에도 체력바가 마우스 입력을 가로채지 않도록 한다.
+        CV_BOSS_HP->SetVisibility(
+            bShowBossHealth
+            ? ESlateVisibility::HitTestInvisible
+            : ESlateVisibility::Collapsed);
+    }
 }
