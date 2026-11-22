@@ -23,6 +23,9 @@ public:
 	// Blackboard에 만들어야 하는 Object 키 이름 (플레이어를 감지하면 여기에 저장됨)
 	static const FName TargetActorKey;
 
+	// Blackboard에 만들어야 하는 Vector 키 이름 (플레이어를 놓쳤을 때 마지막으로 본 위치가 저장됨)
+	static const FName LastKnownLocationKey;
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -34,11 +37,12 @@ private:
 	UFUNCTION()
 	void OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus);
 
-	// 추적 대상을 지우고 순찰 상태로 복귀
-	void ClearTarget();
+	// 대상을 발견 → 추적 시작
+	void AcquireTarget(AActor* NewTarget);
+
+	// 대상을 놓침 → 마지막 위치를 수색하러 이동 (BT 수색 가지)
+	void LoseTarget(const FVector& LastSeenLoc);
 
 	UPROPERTY(VisibleAnywhere, Category = "AI|Perception")
 	TObjectPtr<UAISenseConfig_Sight> SightConfig;
-
-	FTimerHandle LoseTargetTimerHandle;
 };
