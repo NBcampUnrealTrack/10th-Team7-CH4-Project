@@ -16,18 +16,16 @@ class PROJECT7_API ATitlePlayerController : public APlayerController
 protected:
     virtual void BeginPlay() override;
 
-    // WBP_Title을 지정한다.
     UPROPERTY(EditDefaultsOnly, Category = "Title")
     TSubclassOf<UTitleWidget> TitleWidgetClass;
 
     UPROPERTY(Transient)
     TObjectPtr<UTitleWidget> TitleWidget;
 
-    // 새 게임을 시작할 성소 맵을 지정한다.
+    // New Start로 이동할 성소 맵.
     UPROPERTY(EditDefaultsOnly, Category = "Title")
     TSoftObjectPtr<UWorld> InGameLevel;
 
-    // 공통 로딩에 사용할 WBP_LoadingFade를 지정한다.
     UPROPERTY(EditDefaultsOnly, Category = "Loading")
     TSubclassOf<ULoadingFadeWidget> LoadingFadeWidgetClass;
 
@@ -35,8 +33,14 @@ protected:
     void HandleStartRequested();
 
     UFUNCTION()
+    void HandleContinueRequested();
+
+    UFUNCTION()
     void HandleQuitRequested();
 
-    // 시작 요청 중복 실행을 막는다.
+private:
+    // 요청 결과에 따라 타이틀을 제거하거나 입력을 복구한다.
+    void FinishTitleRequest(bool bStarted);
+
     bool bLoadingTransition = false;
 };

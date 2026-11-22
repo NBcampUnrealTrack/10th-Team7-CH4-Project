@@ -574,7 +574,7 @@ void UMenuWidget::HandleTitleConfirmed()
     }
 
     if (!FPackageName::DoesPackageExist(
-        TEXT("/Game/UI/Level/L_Title")))
+        TEXT("/Game/UI/Level/L_Title_Background")))
     {
         UE_LOG(
             LogTemp,
@@ -596,7 +596,7 @@ void UMenuWidget::HandleTitleConfirmed()
 
     UGameplayStatics::OpenLevel(
         World,
-        FName(TEXT("/Game/UI/Level/L_Title"))
+        FName(TEXT("/Game/UI/Level/L_Title_Background"))
     );
 }
 

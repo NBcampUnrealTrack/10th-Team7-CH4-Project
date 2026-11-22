@@ -33,6 +33,11 @@ void ATitlePlayerController::BeginPlay()
                 &ATitlePlayerController::HandleStartRequested
             );
 
+            TitleWidget->OnContinueRequested.AddUniqueDynamic(
+                this,
+                &ATitlePlayerController::HandleContinueRequested
+            );
+
             TitleWidget->OnQuitRequested.AddUniqueDynamic(
                 this,
                 &ATitlePlayerController::HandleQuitRequested
@@ -85,34 +90,80 @@ void ATitlePlayerController::HandleStartRequested()
             TEXT("[Title] Loading Subsystem Missing")
         );
 
+        FinishTitleRequest(false);
         return;
     }
 
     bLoadingTransition = true;
 
-    // 타이틀에서도 다른 이동과 같은 로딩 시스템을 사용한다.
-    // 새 게임 초기화와 맵 이동을 여기서 직접 실행하지 않는다.
+    // 새 게임 초기화는 로딩 시스템이 실행한다.
     const bool bStarted = Loading->BeginNewGame(
         InGameLevel,
         LoadingFadeWidgetClass
     );
 
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Title] New Game Transition Accepted: %d"),
+        bStarted
+    );
+
+    FinishTitleRequest(bStarted);
+}
+
+void ATitlePlayerController::HandleContinueRequested()
+{
+    if (bLoadingTransition)
+    {
+        return;
+    }
+
+    UGameInstance* GI = GetGameInstance();
+
+    ULoadingTransitionSubsystem* Loading = GI
+        ? GI->GetSubsystem<ULoadingTransitionSubsystem>()
+        : nullptr;
+
+    if (!IsValid(Loading))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Title] Loading Subsystem Missing")
+        );
+
+        FinishTitleRequest(false);
+        return;
+    }
+
+    bLoadingTransition = true;
+
+    // Continue는 StartNewGame을 호출하지 않는다.
+    // 저장된 맵과 위치로 복원한다.
+    const bool bStarted = Loading->BeginSavedGameLoad(
+        LoadingFadeWidgetClass
+    );
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Title] Continue Transition Accepted: %d"),
+        bStarted
+    );
+
+    FinishTitleRequest(bStarted);
+}
+
+void ATitlePlayerController::FinishTitleRequest(bool bStarted)
+{
     if (!bStarted)
     {
         bLoadingTransition = false;
 
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[Title] Could Not Start New Game Transition")
-        );
-
-        // 시작 클릭 연출로 비활성화된 타이틀 버튼을 복구한다.
-        // NativeConstruct를 다시 실행해 타이틀 등장 연출부터 재시작한다.
         if (IsValid(TitleWidget.Get()))
         {
-            TitleWidget->RemoveFromParent();
-            TitleWidget->AddToViewport();
+            TitleWidget->RestoreAfterTransitionFailure();
 
             FInputModeUIOnly InputMode;
 
@@ -121,18 +172,30 @@ void ATitlePlayerController::HandleStartRequested()
             );
 
             SetInputMode(InputMode);
-            bShowMouseCursor = true;
         }
+
+        bShowMouseCursor = true;
+
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Title] Transition Failed - Title Input Restored")
+        );
 
         return;
     }
 
-    // 공통 로딩 화면이 표시된 뒤 타이틀 UI를 제거한다.
+    // 로딩 화면이 준비된 다음 타이틀 UI를 제거한다.
     if (IsValid(TitleWidget.Get()))
     {
         TitleWidget->OnStartRequested.RemoveDynamic(
             this,
             &ATitlePlayerController::HandleStartRequested
+        );
+
+        TitleWidget->OnContinueRequested.RemoveDynamic(
+            this,
+            &ATitlePlayerController::HandleContinueRequested
         );
 
         TitleWidget->OnQuitRequested.RemoveDynamic(
@@ -144,15 +207,8 @@ void ATitlePlayerController::HandleStartRequested()
         TitleWidget = nullptr;
     }
 
-    // 입력 모드는 로딩 서브시스템이 이미 설정했다.
-    // 여기서 GameOnly로 변경하지 않는다.
+    // 로딩 서브시스템이 지정한 입력 모드를 유지한다.
     bShowMouseCursor = false;
-
-    UE_LOG(
-        LogTemp,
-        Log,
-        TEXT("[Title] New Game Requested Through Loading Subsystem")
-    );
 }
 
 void ATitlePlayerController::HandleQuitRequested()

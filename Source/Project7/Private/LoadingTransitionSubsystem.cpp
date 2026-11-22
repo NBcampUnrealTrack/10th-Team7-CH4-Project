@@ -301,10 +301,10 @@ bool ULoadingTransitionSubsystem::BeginMenuTransition(
 
     APawn* Pawn = IsValid(PC) ? PC->GetPawn() : nullptr;
 
+    // 타이틀에서 불러올 때는 Pawn이 없어도 된다.
     if (!IsValid(World) ||
         !IsValid(Instance) ||
         !IsValid(PC) ||
-        !IsValid(Pawn) ||
         !GI->GetGameViewportClient())
     {
         UE_LOG(
@@ -316,17 +316,42 @@ bool ULoadingTransitionSubsystem::BeginMenuTransition(
         return false;
     }
 
-    // 기존 복원·자동 저장이 진행 중이면 새 요청을 시작하지 않는다.
+    // 성소 복귀는 현재 플레이어가 있어야 한다.
+    if (!bLoadSave && !IsValid(Pawn))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Loading] Sanctuary Return: Player Missing")
+        );
+
+        return false;
+    }
+
+    // 기존 복원이나 자동 저장이 진행 중이면 기다린다.
     if (Instance->bPendingContinueRestore ||
         Instance->bPendingHealthRestore ||
         Instance->bPendingPotionRestore ||
-        Instance->bPendingSanctuaryAutoSave ||
-        !Instance->IsPotionStateRestoredForCurrentPlayer())
+        Instance->bPendingSanctuaryAutoSave)
     {
         UE_LOG(
             LogTemp,
             Warning,
             TEXT("[Loading] Menu Transition Blocked: Restore Or Save Pending")
+        );
+
+        return false;
+    }
+
+    // Pawn이 있는 인게임에서만 현재 포션 복원 상태를 검사한다.
+    // Pawn이 없는 타이틀에서는 이 검사를 건너뛴다.
+    if (IsValid(Pawn) &&
+        !Instance->IsPotionStateRestoredForCurrentPlayer())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Loading] Menu Transition Blocked: Player Potion Not Ready")
         );
 
         return false;
