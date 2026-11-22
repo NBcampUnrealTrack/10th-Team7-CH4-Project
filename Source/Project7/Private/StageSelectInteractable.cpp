@@ -7,6 +7,9 @@
 #include "GameFramework/PawnMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "LoadingFadeWidget.h"
+#include "LoadingTransitionSubsystem.h"
+#include "Engine/GameInstance.h"
 
 #define LOCTEXT_NAMESPACE "StageSelectInteractable"
 
@@ -147,6 +150,12 @@ void AStageSelectInteractable::Interact_Implementation(
         Movement->StopMovementImmediately();
     }
 
+    // 선택 창에서 Yes를 누르면 이동 담당 함수로 전달한다.
+    StageSelectWidget->OnStageTravelRequested.AddUniqueDynamic(
+        this,
+        &AStageSelectInteractable::HandleStageTravelRequested
+    );
+
     // NativeConstruct에서 UI 입력과 포커스를 설정한다.
     StageSelectWidget->AddToViewport(30);
 
@@ -163,4 +172,46 @@ const
     return InteractionPrompt;
 }
 
+
+void AStageSelectInteractable::HandleStageTravelRequested(
+    FName LevelName)
+{
+    UGameInstance* GI = GetGameInstance();
+
+    ULoadingTransitionSubsystem* Loading = GI
+        ? GI->GetSubsystem<ULoadingTransitionSubsystem>()
+        : nullptr;
+
+    const bool bStarted =
+        IsValid(Loading) &&
+        Loading->BeginStageTravel(
+            LevelName,
+            LoadingFadeWidgetClass
+        );
+
+    if (!bStarted)
+    {
+        // 목적지·위젯·기존 시스템 준비에 문제가 있으면
+        // 선택 화면을 그대로 유지하고 다시 조작할 수 있게 한다.
+        if (IsValid(StageSelectWidget.Get()))
+        {
+            StageSelectWidget->RestoreAfterTravelFailure();
+        }
+
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[StageSelect] Could Not Start Stage Travel")
+        );
+
+        return;
+    }
+
+    // 로딩 화면이 표시된 다음 선택 창을 정리한다.
+    if (IsValid(StageSelectWidget.Get()))
+    {
+        StageSelectWidget->RemoveFromParent();
+        StageSelectWidget = nullptr;
+    }
+}
 #undef LOCTEXT_NAMESPACE

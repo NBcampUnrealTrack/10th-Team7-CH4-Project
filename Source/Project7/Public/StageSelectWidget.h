@@ -31,6 +31,9 @@ public:
     UPROPERTY(BlueprintAssignable, Category = "Stage Select|Events")
     FStageTravelRequested OnStageTravelRequested;
 
+    // 이동을 시작하지 못하면 버튼과 키보드 입력을 복원한다.
+    void RestoreAfterTravelFailure();
+
 protected:
     virtual void NativeOnInitialized() override;
     virtual void NativeConstruct() override;

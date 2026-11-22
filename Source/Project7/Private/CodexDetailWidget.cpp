@@ -145,6 +145,7 @@ void UCodexDetailWidget::RefreshBonusStat()
         FontInfo.FontObject = BonusFont.Get();
     }
 
+    /*
     // 디자이너 표시 크기가 25가 되도록 환산한다.
     const UUserInterfaceSettings* UISettings =
         GetDefault<UUserInterfaceSettings>();
@@ -153,6 +154,7 @@ void UCodexDetailWidget::RefreshBonusStat()
         25.0f *
         static_cast<float>(UISettings->GetFontDisplayDPI()) /
         static_cast<float>(FontConstants::RenderDPI);
+     */
 
     T_Bonus_Stat->SetFont(FontInfo);
     T_Bonus_Stat->SetText(StatName);
@@ -294,6 +296,20 @@ void UCodexDetailWidget::SetEntryContent(
 
     SetBonusStatType(EntryData.BonusStatType);
 
+    // 몬스터는 보너스 설명 문구를 숨긴다.
+    // 다른 종류를 선택하면 보너스 설정에 맞게 다시 표시한다.
+    if (T_Bonus_Normal)
+    {
+        const bool bShowBonusText =
+            EntryData.Category != EA7GuideCategory::Monster &&
+            EntryData.BonusStatType != ECodexBonusStatType::None;
+
+        T_Bonus_Normal->SetVisibility(
+            bShowBonusText
+            ? ESlateVisibility::HitTestInvisible
+            : ESlateVisibility::Collapsed);
+    }
+
     // 발견 완료 또는 추적 불가 종류로 바뀌면 회전 표시를 해제한다.
     if (!bSelectedEntryIsObject || bSelectedEntryCollected)
     {
@@ -318,15 +334,11 @@ void UCodexDetailWidget::HandleGuideButtonClicked()
 // 추적 버튼의 표시와 이미지를 갱신한다.
 void UCodexDetailWidget::RefreshGuideButton()
 {
-    // 개수 영역과 추적 버튼이 서로 겹치지 않도록 전환한다.
-    // 개수 텍스트의 실제 값 연결은 별도 작업에서 진행한다.
+    // 처치·수집 개수 UI는 모든 항목에서 숨긴다.
     if (CV_CollectibleMonsterNum)
     {
         CV_CollectibleMonsterNum->SetVisibility(
-            bSelectedEntryIsObject
-            ? ESlateVisibility::Collapsed
-            : ESlateVisibility::HitTestInvisible
-        );
+            ESlateVisibility::Collapsed);
     }
 
     if (BTN_Guide)

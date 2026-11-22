@@ -9,6 +9,7 @@ class UBehaviorTree;
 class UHealthComponent;
 class UAnimMontage;
 class ANavLinkProxy;
+class AMagicProjectile;
 
 // 몬스터 공격 타입
 UENUM(BlueprintType)
@@ -85,10 +86,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Monster|Perception")
 	float GetSightAngle() const { return SightAngle; }
 
-	// 시야에서 놓친 뒤에도 계속 추적하는 시간(초)
-	UFUNCTION(BlueprintPure, Category = "Monster|Perception")
-	float GetLoseTargetDelay() const { return LoseTargetDelay; }
-
 	// 공격 가능 거리 (이 거리까지 접근하면 멈춤)
 	UFUNCTION(BlueprintPure, Category = "Monster|Combat")
 	float GetAttackRange() const { return AttackRange; }
@@ -105,9 +102,16 @@ public:
 
 	void SetAttacking(bool bNewAttacking) { bIsAttacking = bNewAttacking; }
 
-	// 공격 몽타주의 타격 시점(AnimNotify)에서 호출: 몬스터 앞쪽 범위 안의 플레이어에게 데미지
+	// 공격 시작 직전에 BT Attack Task 가 호출: 이번 공격에 쓸 몽타주를 반환 (보스는 패턴에 따라 다른 몽타주를 반환)
+	virtual UAnimMontage* PrepareAttack() { return AttackMontage; }
+
+	// 공격 몽타주의 타격 시점(AnimNotify)에서 호출. 기본은 몬스터 앞쪽 범위 안의 플레이어에게 근접 데미지
 	UFUNCTION(BlueprintCallable, Category = "Monster|Combat")
-	void PerformAttackHit();
+	virtual void PerformAttackHit();
+
+	// 현재 추적 중인 대상 (Blackboard 의 TargetActor)
+	UFUNCTION(BlueprintPure, Category = "Monster|Combat")
+	AActor* GetCurrentTarget() const;
 
 	/* ---------------- ID (도감 / 사망 기록) ---------------- */
 
@@ -147,6 +151,16 @@ protected:
 	// 래그돌(물리 시뮬레이션)로 전환
 	void StartRagdoll();
 
+	// Center 중심 구 범위 안의 플레이어에게 데미지. HitSet 을 넘기면 이미 맞은 플레이어는 제외하고 맞은 플레이어를 기록
+	void ApplyDamageToPlayersInSphere(const FVector& Center, float Radius, float Damage,
+		TSet<TWeakObjectPtr<APawn>>* HitSet = nullptr);
+
+	// [원거리] 투사체 발사. 현재 대상을 조준하고, 대상이 없으면 정면으로 발사
+	void FireProjectile();
+
+	// [원거리] 투사체가 나가는 위치 (소켓이 있으면 소켓, 없으면 몬스터 앞쪽 가슴 높이)
+	FVector GetProjectileSpawnLocation() const;
+
 	// 사망 시 도감 처치 기록 + 개체 사망 기록
 	void ReportDeath(AController* Killer);
 
@@ -176,6 +190,7 @@ protected:
 
 	/* ---------------- 설정값 ---------------- */
 
+	// 공격 방식: Melee = 몬스터 앞쪽 범위에 근접 공격, Ranged = 투사체(화살 등) 발사
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Type")
 	EMonsterType MonsterType = EMonsterType::Melee;
 
@@ -203,10 +218,6 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Perception", meta = (ClampMin = "0.0", ClampMax = "180.0"))
 	float SightAngle = 60.f;
 
-	// 시야(거리/각도)를 벗어난 뒤에도 이 시간(초) 동안은 어그로를 유지. 0이면 즉시 풀림
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Perception", meta = (ClampMin = "0.0"))
-	float LoseTargetDelay = 2.f;
-
 	// 근거리는 짧게, 원거리는 길게 설정
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
 	float AttackRange = 150.f;
@@ -215,21 +226,41 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat")
 	TObjectPtr<UAnimMontage> AttackMontage;
 
-	// 한 번 타격할 때 주는 데미지
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
+	// [근접] 한 번 타격할 때 주는 데미지
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat",
+		meta = (ClampMin = "0.0", EditCondition = "MonsterType == EMonsterType::Melee", EditConditionHides))
 	float AttackDamage = 10.f;
 
-	// 타격 범위(구) 중심: 몬스터 앞쪽으로 얼마나 떨어뜨릴지
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
+	// [근접] 타격 범위(구) 중심: 몬스터 앞쪽으로 얼마나 떨어뜨릴지
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat",
+		meta = (ClampMin = "0.0", EditCondition = "MonsterType == EMonsterType::Melee", EditConditionHides))
 	float AttackHitForwardOffset = 100.f;
 
-	// 타격 범위(구) 반지름
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat", meta = (ClampMin = "0.0"))
+	// [근접] 타격 범위(구) 반지름
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat",
+		meta = (ClampMin = "0.0", EditCondition = "MonsterType == EMonsterType::Melee", EditConditionHides))
 	float AttackHitRadius = 150.f;
 
 	// 타격 범위를 빨간 구로 표시 (범위 조정용)
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Combat")
 	bool bDrawAttackDebug = false;
+
+	/* ---------------- 원거리 (Monster Type 이 Ranged 일 때만 사용) ---------------- */
+
+	// 발사할 투사체 (AMagicProjectile 을 부모로 한 블루프린트. 화살이면 BP_ArrowProjectile 등)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Ranged",
+		meta = (EditCondition = "MonsterType == EMonsterType::Ranged", EditConditionHides))
+	TSubclassOf<AMagicProjectile> ProjectileClass;
+
+	// 투사체 적중 시 데미지
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Ranged",
+		meta = (ClampMin = "0.0", EditCondition = "MonsterType == EMonsterType::Ranged", EditConditionHides))
+	float ProjectileDamage = 10.f;
+
+	// 투사체가 나가는 위치(소켓 이름, 예: 활/손 소켓). 비워 두면 몬스터 앞쪽 가슴 높이에서 발사
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Monster|Ranged",
+		meta = (EditCondition = "MonsterType == EMonsterType::Ranged", EditConditionHides))
+	FName ProjectileSocketName;
 
 	/* ---------------- 사망 ---------------- */
 

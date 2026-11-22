@@ -5,6 +5,8 @@
 #include "CombatTypes.h"
 #include "PlayerCharacter.generated.h"
 
+class UGameOverWidget;
+class ULoadingFadeWidget;
 class USpringArmComponent;
 class UCameraComponent;
 class UInputMappingContext;
@@ -491,4 +493,23 @@ private:
 	bool bMeshHiddenByCamera = false;
 	FTimerHandle HitInvincibleTimerHandle;
 	FTimerHandle RespawnTimerHandle;
+protected:
+	// BP_PlayerCharacter에서 WBP_GameOver를 지정한다.
+	UPROPERTY(EditDefaultsOnly, Category = "Character|Game Over")
+	TSubclassOf<UGameOverWidget> GameOverWidgetClass;
+	// 게임오버 종료 후 사용할 WBP_LoadingFade를 지정한다.
+	UPROPERTY(EditDefaultsOnly, Category = "Character|Game Over")
+	TSubclassOf<ULoadingFadeWidget> RespawnLoadingWidgetClass;
+
+private:
+	// 현재 표시 중인 게임오버 화면을 유지한다.
+	UPROPERTY(Transient)
+	TObjectPtr<UGameOverWidget> GameOverWidget;
+
+	// 사망 직후 화면을 표시하고 게임을 일시정지한다.
+	void ShowGameOverScreen();
+
+	// 세 애니메이션이 끝난 뒤 기존 시스템으로 성소에 복귀한다.
+	UFUNCTION()
+	void HandleGameOverSequenceFinished();
 };

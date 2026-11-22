@@ -23,9 +23,12 @@
 				"Editor"
 			]
 		},
-		{
-			"Name": "Water",
-			"Enabled": true
-		}
-	]
+        {
+            "Name": "Water",
+            "Enabled": true
+        },
+        {
+            "Name": "KawaiiPhysics",
+            "Enabled": true
+        }	]
 }

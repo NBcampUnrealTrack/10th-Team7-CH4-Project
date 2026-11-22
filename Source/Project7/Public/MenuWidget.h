@@ -4,10 +4,12 @@
 #include "Blueprint/UserWidget.h"
 #include "MenuWidget.generated.h"
 
+
 class UButton;
 class UWidgetAnimation;
 class UCodexWidget;
 class UStatWidget;
+class ULoadingFadeWidget;
 
 UCLASS()
 class PROJECT7_API UMenuWidget : public UUserWidget
@@ -25,6 +27,18 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "Menu|Save")
     void HandleLoadClicked();
+
+    // 확인 팝업에서 성소 복귀를 승인했을 때 호출한다.
+    UFUNCTION(BlueprintCallable, Category = "Menu|Travel")
+    void HandleSanctuaryConfirmed();
+
+    // 확인 팝업에서 타이틀 이동을 승인했을 때 호출한다.
+    UFUNCTION(BlueprintCallable, Category = "Menu|Travel")
+    void HandleTitleConfirmed();
+
+    // 확인 팝업에서 게임 종료를 승인했을 때 호출한다.
+    UFUNCTION(BlueprintCallable, Category = "Menu|Quit")
+    void HandleQuitConfirmed();
 
 protected:
     virtual void NativeOnInitialized() override;
@@ -70,6 +84,10 @@ protected:
 
     UPROPERTY(EditDefaultsOnly, Category = "Menu|Screens")
     TSubclassOf<UStatWidget> StatWidgetClass;
+
+    // 메뉴의 복귀·불러오기에 사용할 WBP_LoadingFade.
+    UPROPERTY(EditDefaultsOnly, Category = "Menu|Loading")
+    TSubclassOf<ULoadingFadeWidget> LoadingFadeWidgetClass;
 
 private:
     UFUNCTION()

@@ -1,54 +1,69 @@
 #include "TitlePlayerController.h"
-#include "TitleWidget.h"
-#include "Kismet/KismetSystemLibrary.h"
-#include "Kismet/GameplayStatics.h"
-#include "LoadingFadeWidget.h"
 
-// 타이틀 UI를 생성하고 요청 이벤트와 입력을 설정한다.
+#include "LoadingFadeWidget.h"
+#include "LoadingTransitionSubsystem.h"
+#include "TitleWidget.h"
+
+#include "Engine/GameInstance.h"
+
+#include "Kismet/KismetSystemLibrary.h"
+
 void ATitlePlayerController::BeginPlay()
 {
     Super::BeginPlay();
 
-    // 로컬 플레이어의 컨트롤러에서만 UI를 생성한다.
     if (!IsLocalController())
     {
         return;
     }
 
+    bLoadingTransition = false;
+
     if (TitleWidgetClass)
     {
         TitleWidget = CreateWidget<UTitleWidget>(
-            this, TitleWidgetClass);
+            this,
+            TitleWidgetClass
+        );
 
-        if (TitleWidget)
+        if (IsValid(TitleWidget.Get()))
         {
-            // 화면에 표시하기 전에 시작·종료 요청을 연결한다.
-            TitleWidget->OnStartRequested.AddDynamic(
+            TitleWidget->OnStartRequested.AddUniqueDynamic(
                 this,
-                &ATitlePlayerController::HandleStartRequested);
+                &ATitlePlayerController::HandleStartRequested
+            );
 
-            TitleWidget->OnQuitRequested.AddDynamic(
+            TitleWidget->OnContinueRequested.AddUniqueDynamic(
                 this,
-                &ATitlePlayerController::HandleQuitRequested);
+                &ATitlePlayerController::HandleContinueRequested
+            );
 
-            // 생성한 타이틀 UI를 화면에 표시한다.
+            TitleWidget->OnQuitRequested.AddUniqueDynamic(
+                this,
+                &ATitlePlayerController::HandleQuitRequested
+            );
+
             TitleWidget->AddToViewport();
         }
     }
     else
     {
-        UE_LOG(LogTemp, Warning,
-            TEXT("TitleWidgetClass is not assigned."));
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Title] TitleWidgetClass Missing")
+        );
     }
 
-    // 마우스 커서를 표시하고 UI 입력 모드를 적용한다.
     bShowMouseCursor = true;
 
     FInputModeUIOnly InputMode;
 
-    if (TitleWidget)
+    if (IsValid(TitleWidget.Get()))
     {
-        InputMode.SetWidgetToFocus(TitleWidget->TakeWidget());
+        InputMode.SetWidgetToFocus(
+            TitleWidget->TakeWidget()
+        );
     }
 
     SetInputMode(InputMode);
@@ -61,109 +76,152 @@ void ATitlePlayerController::HandleStartRequested()
         return;
     }
 
-    if (InGameLevel.IsNull())
-    {
-        UE_LOG(
-            LogTemp,
-            Warning,
-            TEXT("[Title] InGameLevel Missing")
-        );
+    UGameInstance* GI = GetGameInstance();
 
-        return;
-    }
+    ULoadingTransitionSubsystem* Loading = GI
+        ? GI->GetSubsystem<ULoadingTransitionSubsystem>()
+        : nullptr;
 
-    if (!LoadingFadeWidgetClass)
+    if (!IsValid(Loading))
     {
         UE_LOG(
             LogTemp,
             Error,
-            TEXT("[Title] LoadingFadeWidgetClass Missing")
+            TEXT("[Title] Loading Subsystem Missing")
         );
 
-        return;
-    }
-
-    LoadingFadeWidget = CreateWidget<ULoadingFadeWidget>(
-        this,
-        LoadingFadeWidgetClass
-    );
-
-    if (!IsValid(LoadingFadeWidget.Get()))
-    {
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[Title] Failed To Create Loading Widget")
-        );
-
+        FinishTitleRequest(false);
         return;
     }
 
     bLoadingTransition = true;
 
-    // 검은 화면이 완성된 뒤 실행할 함수를 연결한다.
-    LoadingFadeWidget->OnCoverFinished.AddUniqueDynamic(
-        this,
-        &ATitlePlayerController::HandleLoadingCoverFinished
+    // 새 게임 초기화는 로딩 시스템이 실행한다.
+    const bool bStarted = Loading->BeginNewGame(
+        InGameLevel,
+        LoadingFadeWidgetClass
     );
 
-    // 타이틀보다 위에 로딩 화면을 표시한다.
-    LoadingFadeWidget->AddToViewport(1000);
-
-    FInputModeUIOnly InputMode;
-    InputMode.SetWidgetToFocus(
-        LoadingFadeWidget->TakeWidget()
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Title] New Game Transition Accepted: %d"),
+        bStarted
     );
 
-    SetInputMode(InputMode);
-    bShowMouseCursor = false;
-
-    // 타이틀은 뒤에 둔 채 화면을 검게 가린다.
-    LoadingFadeWidget->PlayCover();
+    FinishTitleRequest(bStarted);
 }
 
-// 종료 애니메이션이 완료된 뒤 호출된다.
+void ATitlePlayerController::HandleContinueRequested()
+{
+    if (bLoadingTransition)
+    {
+        return;
+    }
+
+    UGameInstance* GI = GetGameInstance();
+
+    ULoadingTransitionSubsystem* Loading = GI
+        ? GI->GetSubsystem<ULoadingTransitionSubsystem>()
+        : nullptr;
+
+    if (!IsValid(Loading))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Title] Loading Subsystem Missing")
+        );
+
+        FinishTitleRequest(false);
+        return;
+    }
+
+    bLoadingTransition = true;
+
+    // Continue는 StartNewGame을 호출하지 않는다.
+    // 저장된 맵과 위치로 복원한다.
+    const bool bStarted = Loading->BeginSavedGameLoad(
+        LoadingFadeWidgetClass
+    );
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Title] Continue Transition Accepted: %d"),
+        bStarted
+    );
+
+    FinishTitleRequest(bStarted);
+}
+
+void ATitlePlayerController::FinishTitleRequest(bool bStarted)
+{
+    if (!bStarted)
+    {
+        bLoadingTransition = false;
+
+        if (IsValid(TitleWidget.Get()))
+        {
+            TitleWidget->RestoreAfterTransitionFailure();
+
+            FInputModeUIOnly InputMode;
+
+            InputMode.SetWidgetToFocus(
+                TitleWidget->TakeWidget()
+            );
+
+            SetInputMode(InputMode);
+        }
+
+        bShowMouseCursor = true;
+
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Title] Transition Failed - Title Input Restored")
+        );
+
+        return;
+    }
+
+    // 로딩 화면이 준비된 다음 타이틀 UI를 제거한다.
+    if (IsValid(TitleWidget.Get()))
+    {
+        TitleWidget->OnStartRequested.RemoveDynamic(
+            this,
+            &ATitlePlayerController::HandleStartRequested
+        );
+
+        TitleWidget->OnContinueRequested.RemoveDynamic(
+            this,
+            &ATitlePlayerController::HandleContinueRequested
+        );
+
+        TitleWidget->OnQuitRequested.RemoveDynamic(
+            this,
+            &ATitlePlayerController::HandleQuitRequested
+        );
+
+        TitleWidget->RemoveFromParent();
+        TitleWidget = nullptr;
+    }
+
+    // 로딩 서브시스템이 지정한 입력 모드를 유지한다.
+    bShowMouseCursor = false;
+}
+
 void ATitlePlayerController::HandleQuitRequested()
 {
-    // 실제 종료는 위젯 대신 컨트롤러에서 처리한다.
+    if (bLoadingTransition)
+    {
+        return;
+    }
+
     UKismetSystemLibrary::QuitGame(
         this,
         this,
         EQuitPreference::Quit,
         false
-    );
-}
-
-void ATitlePlayerController::HandleLoadingCoverFinished()
-{
-    if (!bLoadingTransition)
-    {
-        return;
-    }
-
-    if (IsValid(LoadingFadeWidget.Get()))
-    {
-        LoadingFadeWidget->OnCoverFinished.RemoveDynamic(
-            this,
-            &ATitlePlayerController::HandleLoadingCoverFinished
-        );
-    }
-
-    // 검은 화면 뒤의 타이틀을 정리한다.
-    if (IsValid(TitleWidget.Get()))
-    {
-        TitleWidget->RemoveFromParent();
-        TitleWidget = nullptr;
-    }
-
-    UE_LOG(
-        LogTemp,
-        Log,
-        TEXT("[Title] Cover Finished - Opening Game Level")
-    );
-
-    UGameplayStatics::OpenLevelBySoftObjectPtr(
-        this,
-        InGameLevel
     );
 }
