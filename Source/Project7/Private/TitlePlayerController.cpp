@@ -3,6 +3,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "Kismet/GameplayStatics.h"
 #include "LoadingFadeWidget.h"
+#include "A7GameInstance.h"
 
 // 타이틀 UI를 생성하고 요청 이벤트와 입력을 설정한다.
 void ATitlePlayerController::BeginPlay()
@@ -141,6 +142,20 @@ void ATitlePlayerController::HandleLoadingCoverFinished()
         return;
     }
 
+    UA7GameInstance* Instance =
+        Cast<UA7GameInstance>(GetGameInstance());
+
+    if (!IsValid(Instance))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Title] New Game Failed: GameInstance Missing")
+        );
+
+        return;
+    }
+
     if (IsValid(LoadingFadeWidget.Get()))
     {
         LoadingFadeWidget->OnCoverFinished.RemoveDynamic(
@@ -149,19 +164,32 @@ void ATitlePlayerController::HandleLoadingCoverFinished()
         );
     }
 
-    // 검은 화면 뒤의 타이틀을 정리한다.
+    // 새 게임 시작 버튼에서만 초기화한다.
+    // 성소와 스테이지 사이를 이동할 때 호출하면 안 된다.
+    //
+    // 기존 시스템이 새 게임 데이터를 준비하고,
+    // 성소에서 생성될 플레이어의 포션 복원을 예약한다.
+    Instance->StartNewGame();
+
     if (IsValid(TitleWidget.Get()))
     {
         TitleWidget->RemoveFromParent();
         TitleWidget = nullptr;
     }
 
+    // 타이틀의 UI 전용 입력을 해제한다.
+    FInputModeGameOnly InputMode;
+    SetInputMode(InputMode);
+
+    bShowMouseCursor = false;
+
     UE_LOG(
         LogTemp,
         Log,
-        TEXT("[Title] Cover Finished - Opening Game Level")
+        TEXT("[Title] New Game Initialized - Opening Sanctuary")
     );
 
+    // 목적지는 BP_TitlePlayerController에서 지정한 holyplace.
     UGameplayStatics::OpenLevelBySoftObjectPtr(
         this,
         InGameLevel

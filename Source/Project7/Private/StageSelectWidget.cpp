@@ -418,3 +418,14 @@ void UStageSelectWidget::RequestClose()
         PC->bShowMouseCursor = false;
     }
 }
+
+void UStageSelectWidget::RestoreAfterTravelFailure()
+{
+    bTravelRequested = false;
+
+    SetIsEnabled(true);
+    SetVisibility(ESlateVisibility::Visible);
+
+    RefreshBossButton();
+    FocusScreen(this);
+}

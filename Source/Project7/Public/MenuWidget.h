@@ -26,6 +26,18 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Menu|Save")
     void HandleLoadClicked();
 
+    // 확인 팝업에서 성소 복귀를 승인했을 때 호출한다.
+    UFUNCTION(BlueprintCallable, Category = "Menu|Travel")
+    void HandleSanctuaryConfirmed();
+
+    // 확인 팝업에서 타이틀 이동을 승인했을 때 호출한다.
+    UFUNCTION(BlueprintCallable, Category = "Menu|Travel")
+    void HandleTitleConfirmed();
+
+    // 확인 팝업에서 게임 종료를 승인했을 때 호출한다.
+    UFUNCTION(BlueprintCallable, Category = "Menu|Quit")
+    void HandleQuitConfirmed();
+
 protected:
     virtual void NativeOnInitialized() override;
     virtual void NativeConstruct() override;

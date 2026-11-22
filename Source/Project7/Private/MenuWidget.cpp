@@ -1,16 +1,31 @@
 #include "MenuWidget.h"
 
-#include "Animation/WidgetAnimation.h"
-#include "Components/Button.h"
-#include "GameFramework/PlayerController.h"
-#include "Input/Reply.h"
-#include "InputCoreTypes.h"
-#include "Kismet/GameplayStatics.h"
+// 프로젝트의 게임 시스템.
+#include "A7FieldGuideComponent.h"
+#include "A7GameInstance.h"
+#include "A7GameMode.h"
+
+// 메뉴에서 사용하는 화면.
 #include "CodexWidget.h"
 #include "StatWidget.h"
-#include "A7FieldGuideComponent.h"
+
+// 위젯 애니메이션과 버튼.
+#include "Animation/WidgetAnimation.h"
+#include "Components/Button.h"
+
+// 월드와 플레이어.
+#include "Engine/World.h"
 #include "GameFramework/Pawn.h"
-#include "A7GameInstance.h"
+#include "GameFramework/PlayerController.h"
+
+// 키보드 입력 처리.
+#include "Input/Reply.h"
+#include "InputCoreTypes.h"
+
+// 맵 이동, 게임 종료, 맵 파일 존재 확인.
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Misc/PackageName.h"
 
 void UMenuWidget::NativeOnInitialized()
 {
@@ -470,4 +485,220 @@ void UMenuWidget::HandleLoadClicked()
     // 맵 이동 전에 메뉴를 제거하고
     // 일시정지와 UI 입력 모드를 해제한다.
     FinishCloseMenu();
+}
+
+void UMenuWidget::HandleSanctuaryConfirmed()
+{
+    if (bClosing ||
+        bCloseCompleted ||
+        bChildScreenOpen ||
+        bLoadRequested)
+    {
+        return;
+    }
+
+    UWorld* World = GetWorld();
+    APlayerController* PC = GetOwningPlayer();
+
+    UA7GameInstance* Instance =
+        Cast<UA7GameInstance>(GetGameInstance());
+
+    if (!IsValid(World) ||
+        !IsValid(PC) ||
+        !IsValid(Instance))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Menu] Sanctuary Return Failed: Required Object Missing")
+        );
+
+        return;
+    }
+
+    const FName SanctuaryMapName = TEXT("holyplace");
+
+    // 이미 성소라면 다시 로딩하지 않고 메뉴만 닫는다.
+    if (UGameplayStatics::GetCurrentLevelName(World, true)
+        == SanctuaryMapName.ToString())
+    {
+        FinishCloseMenu();
+        return;
+    }
+
+    // 기존 자동 저장 함수는 GameMode의 SanctuaryLevelName과
+    // 현재 맵 이름을 비교하므로 설정이 일치해야 한다.
+    AA7GameMode* GameMode =
+        World->GetAuthGameMode<AA7GameMode>();
+
+    if (!IsValid(GameMode) ||
+        GameMode->SanctuaryLevelName != SanctuaryMapName)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Menu] Set GameMode SanctuaryLevelName To holyplace")
+        );
+
+        return;
+    }
+
+    if (!FPackageName::DoesPackageExist(
+        TEXT("/Game/Maps/holyplace")))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Menu] Sanctuary Map Missing")
+        );
+
+        return;
+    }
+
+    // 진행 중인 복원이나 자동 저장을 중간에 덮어쓰지 않는다.
+    if (Instance->bPendingContinueRestore ||
+        Instance->bPendingHealthRestore ||
+        Instance->bPendingSanctuaryAutoSave)
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Menu] Sanctuary Return Blocked: Restore Or Save Pending")
+        );
+
+        return;
+    }
+
+    APawn* Pawn = PC->GetPawn();
+
+    UA7FieldGuideComponent* FieldGuide = IsValid(Pawn)
+        ? Pawn->FindComponentByClass<UA7FieldGuideComponent>()
+        : nullptr;
+
+    if (!IsValid(FieldGuide))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Menu] Sanctuary Return Failed: FieldGuide Missing")
+        );
+
+        return;
+    }
+
+    // 기존 공개 함수가 현재 포션 수량을 기록하고,
+    // 성소에서 생성되는 캐릭터에 복원할 준비를 한다.
+    if (!Instance->PreparePotionForLevelTravel())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Menu] Sanctuary Return Failed: Potion Not Ready")
+        );
+
+        return;
+    }
+
+    // 현재 도감과 몬스터 처치 기록을 기존 시스템에 전달한다.
+    Instance->CaptureFieldGuideData(FieldGuide);
+
+    // 기존 성소 자동 저장 절차를 요청한다.
+    // 성소 GameMode가 포션 복원·충전과 도감 보너스를 확인한 후
+    // 저장하므로, 출발 맵에서 SaveGameData를 먼저 호출하지 않는다.
+    Instance->bPendingSanctuaryAutoSave = true;
+
+    // 메뉴 일시정지를 해제해야 도착 후 복원 타이머가 진행된다.
+    FinishCloseMenu();
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Menu] Returning To Sanctuary With Auto Save Requested")
+    );
+
+    UGameplayStatics::OpenLevel(
+        World,
+        FName(TEXT("/Game/Maps/holyplace"))
+    );
+}
+
+void UMenuWidget::HandleTitleConfirmed()
+{
+    if (bClosing ||
+        bCloseCompleted ||
+        bChildScreenOpen ||
+        bLoadRequested)
+    {
+        return;
+    }
+
+    UWorld* World = GetWorld();
+
+    if (!IsValid(World))
+    {
+        return;
+    }
+
+    if (!FPackageName::DoesPackageExist(
+        TEXT("/Game/UI/Level/L_Title")))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Menu] Title Map Missing")
+        );
+
+        return;
+    }
+
+    // 타이틀 이동에서는 저장하거나 새 게임 초기화를 하지 않는다.
+    // 기존 저장 파일은 그대로 유지한다.
+    FinishCloseMenu();
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Menu] Returning To Title")
+    );
+
+    UGameplayStatics::OpenLevel(
+        World,
+        FName(TEXT("/Game/UI/Level/L_Title"))
+    );
+}
+
+void UMenuWidget::HandleQuitConfirmed()
+{
+    if (bClosing ||
+        bCloseCompleted ||
+        bChildScreenOpen ||
+        bLoadRequested)
+    {
+        return;
+    }
+
+    APlayerController* PC = GetOwningPlayer();
+
+    if (!IsValid(PC))
+    {
+        return;
+    }
+
+    // 종료 전 자동 저장은 하지 않는다.
+    FinishCloseMenu();
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Menu] Quit Requested")
+    );
+
+    // 패키징 게임에서는 앱 종료,
+    // 일반적인 PIE 테스트에서는 플레이 세션 종료로 동작한다.
+    UKismetSystemLibrary::QuitGame(
+        this,
+        PC,
+        EQuitPreference::Quit,
+        false
+    );
 }

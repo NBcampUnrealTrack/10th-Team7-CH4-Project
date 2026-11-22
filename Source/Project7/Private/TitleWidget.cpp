@@ -8,6 +8,8 @@ void UTitleWidget::NativeOnInitialized()
 {
     Super::NativeOnInitialized();
 
+    SetIsFocusable(true);
+
     if (StartButton)
     {
         StartButton->OnClicked.AddDynamic(

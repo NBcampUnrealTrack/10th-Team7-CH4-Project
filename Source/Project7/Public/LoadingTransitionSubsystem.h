@@ -1,0 +1,98 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "Styling/SlateBrush.h"
+#include "TimerManager.h"
+#include "LoadingTransitionSubsystem.generated.h"
+
+class ULoadingFadeWidget;
+class UGameViewportClient;
+class APlayerController;
+class SWidget;
+class UWorld;
+
+UCLASS()
+class PROJECT7_API ULoadingTransitionSubsystem
+    : public UGameInstanceSubsystem
+{
+    GENERATED_BODY()
+
+public:
+    virtual void Initialize(
+        FSubsystemCollectionBase& Collection
+    ) override;
+
+    virtual void Deinitialize() override;
+
+    // 성소에서 일반 스테이지 또는 보스방으로 이동한다.
+    // false이면 이동을 시작하지 못한 것이므로 선택 창을 복원한다.
+    bool BeginStageTravel(
+        FName LevelName,
+        TSubclassOf<ULoadingFadeWidget> WidgetClass
+    );
+
+private:
+    // OP 세 개가 모두 끝난 뒤 호출된다.
+    UFUNCTION()
+    void HandleCoverFinished();
+
+    // ED 세 개가 모두 끝난 뒤 호출된다.
+    UFUNCTION()
+    void HandleRevealFinished();
+
+    // 맵 열기가 끝났을 때 엔진으로부터 알림을 받는다.
+    void HandlePostLoadMap(UWorld* LoadedWorld);
+
+    // 새 맵에서 플레이어와 필요한 복원이 준비되었는지 확인한다.
+    void CheckDestinationReady();
+
+    // 현재 플레이어의 입력을 차단한다.
+    void BlockCurrentInput();
+
+    // 이 시스템이 차단한 이동·시점 입력만 해제한다.
+    void RestoreCurrentInput();
+
+    // 맵을 읽는 동안 유지할 고정 화면을 표시한다.
+    void ShowStaticCover();
+
+    // 고정 화면을 제거한다.
+    void RemoveStaticCover();
+
+    // 현재 로딩 위젯의 이벤트와 화면을 정리한다.
+    void ClearFadeWidget();
+
+    // 로딩 종료 또는 오류 시 화면과 입력을 정리한다.
+    void FinishTransition();
+
+    UPROPERTY(Transient)
+    TObjectPtr<ULoadingFadeWidget> FadeWidget;
+
+    UPROPERTY(Transient)
+    TSubclassOf<ULoadingFadeWidget> FadeWidgetClass;
+
+    // 고정 화면이 사용하는 텍스처가 GC되지 않도록
+    // Brush를 UObject 속성으로 보관한다.
+    UPROPERTY(Transient)
+    FSlateBrush CharacterBrush;
+
+    FText LoadingText;
+
+    // 일반 AddToViewport 대신 Viewport에 직접 추가하는
+    // 고정 Slate 화면. 출발 맵의 Actor를 참조하지 않는다.
+    TSharedPtr<SWidget> StaticCover;
+
+    TWeakObjectPtr<UGameViewportClient> CoverViewport;
+    TWeakObjectPtr<APlayerController> BlockedController;
+    TWeakObjectPtr<UWorld> DestinationWorld;
+
+    FDelegateHandle PostLoadMapHandle;
+    FTimerHandle ReadyTimerHandle;
+
+    FString TargetPackageName;
+
+    bool bTransitionActive = false;
+    bool bWaitingForMap = false;
+
+    int32 ReadyAttemptCount = 0;
+};
