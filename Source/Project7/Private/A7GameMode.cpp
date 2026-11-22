@@ -535,27 +535,53 @@ FA7GameProgressInfo AA7GameMode::GetGameProgressInfo() const
     return Info;
 }
 
-// 플레이어 리스폰 가능 여부 확인
-bool AA7GameMode::CanPlayerRespawn(AController* PlayerController) const
+bool AA7GameMode::CanPlayerRespawn(
+    AController* PlayerController) const
 {
     if (!IsValid(PlayerController))
     {
         return false;
     }
 
+    // 이미 복귀 요청이 승인되어 있으면 중복 요청을 막는다.
     if (bRespawnRequested)
     {
         return false;
     }
 
-    if (!IsStagePlaying())
+    // 클리어한 스테이지에 다시 들어온 경우에도 복귀를 허용한다.
+    // 기존의 IsStagePlaying() 검사 대신 스테이지 종류를 확인한다.
+    const bool bCombatStage =
+        CurrentStage == EA7StageType::StageA ||
+        CurrentStage == EA7StageType::StageB ||
+        CurrentStage == EA7StageType::Boss;
+
+    if (!bCombatStage)
     {
         return false;
     }
 
     const UA7GameInstance* Instance = GetA7GameInstance();
 
-    if (!Instance || Instance->IsGameCompleted())
+    // 게임이 최종 완료된 경우의 기존 제한은 유지한다.
+    if (!IsValid(Instance) || Instance->IsGameCompleted())
+    {
+        return false;
+    }
+
+    // 복귀를 요청한 플레이어 캐릭터를 확인한다.
+    APawn* PlayerPawn = PlayerController->GetPawn();
+
+    if (!IsValid(PlayerPawn))
+    {
+        return false;
+    }
+
+    // 실제로 사망한 경우에만 사망 복귀를 허용한다.
+    const UPlayerHealthComponent* Health =
+        PlayerPawn->FindComponentByClass<UPlayerHealthComponent>();
+
+    if (!IsValid(Health) || !Health->IsDead())
     {
         return false;
     }
