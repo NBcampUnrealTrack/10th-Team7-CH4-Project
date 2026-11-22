@@ -25,7 +25,7 @@ EBTNodeResult::Type UBTTask_Attack::ExecuteTask(UBehaviorTreeComponent& OwnerCom
 		return EBTNodeResult::Failed;
 	}
 
-	UAnimMontage* Montage = Monster->GetAttackMontage();
+	UAnimMontage* Montage = Monster->PrepareAttack(); // 보스는 패턴에 따라 몽타주가 달라짐
 	UAnimInstance* AnimInst = Monster->GetMesh() ? Monster->GetMesh()->GetAnimInstance() : nullptr;
 	if (!Montage || !AnimInst)
 	{

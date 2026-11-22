@@ -4,17 +4,17 @@
 #include "BehaviorTree/BlackboardComponent.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISenseConfig_Sight.h"
-#include "Engine/World.h"
-#include "TimerManager.h"
+#include "NavigationSystem.h"
 
 const FName AA7AIController::TargetActorKey = TEXT("TargetActor");
+const FName AA7AIController::LastKnownLocationKey = TEXT("LastKnownLocation");
 
 AA7AIController::AA7AIController()
 {
 	SetPerceptionComponent(*CreateDefaultSubobject<UAIPerceptionComponent>(TEXT("AIPerception")));
 
 	SightConfig = CreateDefaultSubobject<UAISenseConfig_Sight>(TEXT("SightConfig"));
-	// ÇÃ·¹ÀÌ¾î´Â ÆÀÀÌ ¾ø¾î¼­ Neutral·Î ºĞ·ùµÇ¹Ç·Î ¹İµå½Ã ÄÑ¾ß °¨ÁöµÊ
+	// í”Œë ˆì´ì–´ëŠ” íŒ€ì´ ì—†ì–´ì„œ Neutralë¡œ ë¶„ë¥˜ë˜ë¯€ë¡œ ë°˜ë“œì‹œ ì¼œì•¼ ê°ì§€ë¨
 	SightConfig->DetectionByAffiliation.bDetectEnemies = true;
 	SightConfig->DetectionByAffiliation.bDetectNeutrals = true;
 	SightConfig->DetectionByAffiliation.bDetectFriendlies = true;
@@ -37,11 +37,11 @@ void AA7AIController::OnPossess(APawn* InPawn)
 	const AMonsterBase* Monster = Cast<AMonsterBase>(InPawn);
 	if (!Monster)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("A7AIController: %s ´Â AMonsterBase °¡ ¾Æ´Õ´Ï´Ù."), *GetNameSafe(InPawn));
+		UE_LOG(LogTemp, Warning, TEXT("A7AIController: %s ëŠ” AMonsterBase ê°€ ì•„ë‹™ë‹ˆë‹¤."), *GetNameSafe(InPawn));
 		return;
 	}
 
-	// ½Ã¾ß °ªÀº ¸ó½ºÅÍ¿¡ ¼³Á¤µÈ °ªÀ» »ç¿ë
+	// ì‹œì•¼ ê°’ì€ ëª¬ìŠ¤í„°ì— ì„¤ì •ëœ ê°’ì„ ì‚¬ìš©
 	SightConfig->SightRadius = Monster->GetSightRadius();
 	SightConfig->LoseSightRadius = FMath::Max(Monster->GetLoseSightRadius(), Monster->GetSightRadius());
 	SightConfig->PeripheralVisionAngleDegrees = Monster->GetSightAngle();
@@ -50,30 +50,27 @@ void AA7AIController::OnPossess(APawn* InPawn)
 	UBehaviorTree* BT = Monster->GetBehaviorTree();
 	if (!BT)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("%s: BehaviorTreeAssetÀÌ ÁöÁ¤µÇÁö ¾Ê¾Ò½À´Ï´Ù."), *Monster->GetName());
+		UE_LOG(LogTemp, Warning, TEXT("%s: BehaviorTreeAssetì´ ì§€ì •ë˜ì§€ ì•Šì•˜ìŠµë‹ˆë‹¤."), *Monster->GetName());
 		return;
 	}
 
 	if (!RunBehaviorTree(BT))
 	{
-		UE_LOG(LogTemp, Warning, TEXT("%s: RunBehaviorTree ½ÇÆĞ (BT: %s)"), *Monster->GetName(), *BT->GetName());
+		UE_LOG(LogTemp, Warning, TEXT("%s: RunBehaviorTree ì‹¤íŒ¨ (BT: %s)"), *Monster->GetName(), *BT->GetName());
 		return;
 	}
 
-	// RunBehaviorTree ´Â BT¿¡ Blackboard AssetÀÌ ¾ø¾îµµ ¼º°øÇÏ¹Ç·Î µû·Î È®ÀÎ
+	// RunBehaviorTree ëŠ” BTì— Blackboard Assetì´ ì—†ì–´ë„ ì„±ê³µí•˜ë¯€ë¡œ ë”°ë¡œ í™•ì¸
 	if (!GetBlackboardComponent())
 	{
-		UE_LOG(LogTemp, Warning, TEXT("%s: BT '%s' ¿¡ Blackboard AssetÀÌ ÁöÁ¤µÇÁö ¾Ê¾Ò½À´Ï´Ù. (Root ³ëµå Details È®ÀÎ)"),
+		UE_LOG(LogTemp, Warning, TEXT("%s: BT '%s' ì— Blackboard Assetì´ ì§€ì •ë˜ì§€ ì•Šì•˜ìŠµë‹ˆë‹¤. (Root ë…¸ë“œ Details í™•ì¸)"),
 			*Monster->GetName(), *BT->GetName());
 	}
 }
 
 void AA7AIController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
 {
-	UE_LOG(LogTemp, Log, TEXT("%s: °¨Áö ÀÌº¥Æ® - ´ë»ó %s, °¨ÁöµÊ=%d"),
-		*GetNameSafe(GetPawn()), *GetNameSafe(Actor), Stimulus.WasSuccessfullySensed());
-
-	// ÇÃ·¹ÀÌ¾î¸¸ ´ë»óÀ¸·Î »ïÀ½ (´Ù¸¥ ¸ó½ºÅÍ´Â ¹«½Ã)
+	// í”Œë ˆì´ì–´ë§Œ ëŒ€ìƒìœ¼ë¡œ ì‚¼ìŒ (ë‹¤ë¥¸ ëª¬ìŠ¤í„°ëŠ” ë¬´ì‹œ)
 	const APawn* TargetPawn = Cast<APawn>(Actor);
 	if (!TargetPawn || !TargetPawn->IsPlayerControlled())
 	{
@@ -89,47 +86,56 @@ void AA7AIController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimu
 
 	if (!BB)
 	{
-		UE_LOG(LogTemp, Warning, TEXT("%s: Blackboard°¡ ¾ø¾î¼­ TargetActor¸¦ ÀúÀåÇÒ ¼ö ¾ø½À´Ï´Ù."), *Monster->GetName());
+		UE_LOG(LogTemp, Warning, TEXT("%s: Blackboardê°€ ì—†ì–´ì„œ TargetActorë¥¼ ì €ì¥í•  ìˆ˜ ì—†ìŠµë‹ˆë‹¤."), *Monster->GetName());
 		return;
 	}
 
 	if (Stimulus.WasSuccessfullySensed())
 	{
-		// ´Ù½Ã º¸ÀÌ¸é Æ÷±â Å¸ÀÌ¸Ó Ãë¼Ò
-		GetWorldTimerManager().ClearTimer(LoseTargetTimerHandle);
-		BB->SetValueAsObject(TargetActorKey, Actor);
-		Monster->SetRunning();
+		AcquireTarget(Actor);
 	}
-	else
+	else if (BB->GetValueAsObject(TargetActorKey) == Actor)
 	{
-		// ½Ã¾ß¸¦ ³õÃÄµµ ¸ó½ºÅÍ¿¡ ¼³Á¤µÈ LoseTargetDelayÃÊ µ¿¾ÈÀº °è¼Ó ÃßÀû
-		const float Delay = Monster->GetLoseTargetDelay();
-		if (Delay <= 0.f)
-		{
-			ClearTarget();
-		}
-		else
-		{
-			GetWorldTimerManager().SetTimer(
-				LoseTargetTimerHandle, this, &AA7AIController::ClearTarget, Delay, false);
-		}
+		// ì¶”ì í•˜ë˜ ëŒ€ìƒì„ ë†“ì¹¨ â†’ ë§ˆì§€ë§‰ìœ¼ë¡œ ë³¸ ìœ„ì¹˜ë¥¼ ìˆ˜ìƒ‰
+		const FVector LastLoc = Stimulus.StimulusLocation.IsNearlyZero() ? Actor->GetActorLocation() : Stimulus.StimulusLocation;
+		LoseTarget(LastLoc);
 	}
 }
 
-void AA7AIController::ClearTarget()
+void AA7AIController::AcquireTarget(AActor* NewTarget)
 {
-	if (UBlackboardComponent* BB = GetBlackboardComponent())
+	AMonsterBase* Monster = Cast<AMonsterBase>(GetPawn());
+	UBlackboardComponent* BB = GetBlackboardComponent();
+	if (!NewTarget || !Monster || !BB || Monster->IsDead())
 	{
-		BB->ClearValue(TargetActorKey);
+		return;
 	}
 
-	// Move To ³ëµå´Â ´ë»ó ¾×ÅÍ¸¦ Á÷Á¢ ÃßÀûÇÏ¹Ç·Î, Å°¸¦ ºñ¿ì´Â °Í¸¸À¸·Î´Â ¸ØÃßÁö ¾ÊÀ½ ¡æ ÀÌµ¿À» °­Á¦·Î ²÷À½
+	BB->ClearValue(LastKnownLocationKey); // ì§„í–‰ ì¤‘ì´ë˜ ìˆ˜ìƒ‰ ì·¨ì†Œ
+	BB->SetValueAsObject(TargetActorKey, NewTarget);
+	Monster->SetRunning();
+}
+
+void AA7AIController::LoseTarget(const FVector& LastSeenLoc)
+{
+	AMonsterBase* Monster = Cast<AMonsterBase>(GetPawn());
+	UBlackboardComponent* BB = GetBlackboardComponent();
+	if (!Monster || !BB || Monster->IsDead())
+	{
+		return;
+	}
+
+	// ìˆ˜ìƒ‰ ìœ„ì¹˜ëŠ” NavMesh ìœ„ë¡œ ë³´ì • (ì´ë™ ê°€ëŠ¥í•œ ê³³ì´ ì•„ë‹ˆë©´ ìˆ˜ìƒ‰ ì—†ì´ ìˆœì°°ë¡œ ë³µê·€)
+	FNavLocation NavLoc;
+	UNavigationSystemV1* NavSys = UNavigationSystemV1::GetCurrent(GetWorld());
+	if (NavSys && NavSys->ProjectPointToNavigation(LastSeenLoc, NavLoc, FVector(200.f, 200.f, 300.f)))
+	{
+		BB->SetValueAsVector(LastKnownLocationKey, NavLoc.Location);
+	}
+
+	BB->ClearValue(TargetActorKey);
 	StopMovement();
-
-	if (AMonsterBase* Monster = Cast<AMonsterBase>(GetPawn()))
-	{
-		Monster->SetWalking();
-	}
+	Monster->SetWalking(); // ì¡°ì‹¬ìŠ¤ëŸ½ê²Œ ìˆ˜ìƒ‰
 }
 
 void AA7AIController::MoveToTarget(AActor* Target)
@@ -140,6 +146,6 @@ void AA7AIController::MoveToTarget(AActor* Target)
 		return;
 	}
 
-	// »ç°Å¸® ¾ÈÂÊ±îÁö µé¾î°¡¼­ ¸ØÃßµµ·Ï ¾à°£ ¿©À¯¸¦ µÒ
+	// ì‚¬ê±°ë¦¬ ì•ˆìª½ê¹Œì§€ ë“¤ì–´ê°€ì„œ ë©ˆì¶”ë„ë¡ ì•½ê°„ ì—¬ìœ ë¥¼ ë‘ 
 	MoveToActor(Target, Monster->GetAttackRange() * 0.9f);
 }

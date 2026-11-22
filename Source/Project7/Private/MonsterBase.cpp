@@ -9,6 +9,8 @@
 #include "GameFramework/DamageType.h"
 #include "Engine/OverlapResult.h"
 #include "DrawDebugHelpers.h"
+#include "MagicProjectile.h"
+#include "BehaviorTree/BlackboardComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Animation/AnimMontage.h"
 #include "Kismet/GameplayStatics.h"
@@ -177,14 +179,46 @@ void AMonsterBase::StartRagdoll()
 	if (!MeshComp->GetPhysicsAsset())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("%s: 스켈레탈 메시에 Physics Asset이 없어 래그돌이 동작하지 않습니다."), *GetName());
+		return;
 	}
 
-	// 현재 포즈에서 이어서 물리 시뮬레이션 시작
+	// 1) 메시/캡슐 외에 BP에서 붙인 콜리전 컴포넌트(무기, 방패 등)가 래그돌과 부딪히지 않게 끔
+	TArray<UPrimitiveComponent*> PrimComps;
+	GetComponents<UPrimitiveComponent>(PrimComps);
+	for (UPrimitiveComponent* Comp : PrimComps)
+	{
+		if (Comp && Comp != MeshComp && Comp != GetCapsuleComponent())
+		{
+			Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		}
+	}
+
+	// 2) 다른 Pawn/카메라와는 충돌하지 않게
 	MeshComp->SetCollisionProfileName(TEXT("Ragdoll"));
-	MeshComp->SetAllBodiesSimulatePhysics(true);
+	MeshComp->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	MeshComp->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+
+	// 3) 현재 포즈에서 이어서 물리 시뮬레이션 시작
 	MeshComp->SetSimulatePhysics(true);
+	MeshComp->SetAllBodiesSimulatePhysics(true);
 	MeshComp->WakeAllRigidBodies();
 	MeshComp->bBlendPhysics = true;
+
+	// 4) 시작 시점의 속도 제거
+	MeshComp->SetPhysicsLinearVelocity(FVector::ZeroVector);
+	MeshComp->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
+}
+
+AActor* AMonsterBase::GetCurrentTarget() const
+{
+	if (const AAIController* AICon = Cast<AAIController>(GetController()))
+	{
+		if (const UBlackboardComponent* BB = AICon->GetBlackboardComponent())
+		{
+			return Cast<AActor>(BB->GetValueAsObject(AA7AIController::TargetActorKey));
+		}
+	}
+	return nullptr;
 }
 
 void AMonsterBase::PerformAttackHit()
@@ -194,15 +228,15 @@ void AMonsterBase::PerformAttackHit()
 		return;
 	}
 
-	// 몬스터 앞쪽에 구를 만들어 겹치는 폰 검색
-	const FVector Center = GetActorLocation() + GetActorForwardVector() * AttackHitForwardOffset;
+	// 원거리 몬스터는 투사체 발사
+	if (IsRanged())
+	{
+		FireProjectile();
+		return;
+	}
 
-	FCollisionQueryParams Params(FName(TEXT("MonsterAttackHit")), false, this);
-	TArray<FOverlapResult> Overlaps;
-	GetWorld()->OverlapMultiByObjectType(
-		Overlaps, Center, FQuat::Identity,
-		FCollisionObjectQueryParams(ECC_Pawn),
-		FCollisionShape::MakeSphere(AttackHitRadius), Params);
+	// 근접: 몬스터 앞쪽에 구를 만들어 겹치는 플레이어에게 데미지
+	const FVector Center = GetActorLocation() + GetActorForwardVector() * AttackHitForwardOffset;
 
 #if ENABLE_DRAW_DEBUG
 	if (bDrawAttackDebug)
@@ -211,7 +245,25 @@ void AMonsterBase::PerformAttackHit()
 	}
 #endif
 
-	// 플레이어만, 한 번의 타격에 한 명당 한 번만 데미지
+	ApplyDamageToPlayersInSphere(Center, AttackHitRadius, AttackDamage);
+}
+
+void AMonsterBase::ApplyDamageToPlayersInSphere(const FVector& Center, float Radius, float Damage,
+	TSet<TWeakObjectPtr<APawn>>* HitSet)
+{
+	if (!GetWorld())
+	{
+		return;
+	}
+
+	FCollisionQueryParams Params(FName(TEXT("MonsterSphereDamage")), false, this);
+	TArray<FOverlapResult> Overlaps;
+	GetWorld()->OverlapMultiByObjectType(
+		Overlaps, Center, FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeSphere(Radius), Params);
+
+	// 플레이어만, 한 번의 호출에 한 명당 한 번만 데미지
 	TSet<APawn*> Damaged;
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
@@ -220,11 +272,58 @@ void AMonsterBase::PerformAttackHit()
 		{
 			continue;
 		}
-
 		Damaged.Add(Target);
-		UGameplayStatics::ApplyDamage(Target, AttackDamage, GetController(), this, UDamageType::StaticClass());
 
-		UE_LOG(LogTemp, Log, TEXT("[Monster] %s 가 %s 에게 데미지 %.1f"), *GetName(), *Target->GetName(), AttackDamage);
+		if (HitSet)
+		{
+			const TWeakObjectPtr<APawn> Key(Target);
+			if (HitSet->Contains(Key))
+			{
+				continue;
+			}
+			HitSet->Add(Key);
+		}
+
+		UGameplayStatics::ApplyDamage(Target, Damage, GetController(), this, UDamageType::StaticClass());
+
+		UE_LOG(LogTemp, Log, TEXT("[Monster] %s 가 %s 에게 데미지 %.1f"), *GetName(), *Target->GetName(), Damage);
+	}
+}
+
+FVector AMonsterBase::GetProjectileSpawnLocation() const
+{
+	if (!ProjectileSocketName.IsNone() && GetMesh() && GetMesh()->DoesSocketExist(ProjectileSocketName))
+	{
+		return GetMesh()->GetSocketLocation(ProjectileSocketName);
+	}
+
+	return GetActorLocation() + GetActorForwardVector() * 100.f + FVector(0.f, 0.f, 50.f);
+}
+
+void AMonsterBase::FireProjectile()
+{
+	if (!ProjectileClass)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("%s: Projectile Class가 지정되지 않았습니다. (Monster|Ranged)"), *GetName());
+		return;
+	}
+
+	const FVector Muzzle = GetProjectileSpawnLocation();
+
+	// 현재 대상을 조준, 대상이 없으면 정면으로 발사
+	FVector Dir = GetActorForwardVector();
+	if (const AActor* Target = GetCurrentTarget())
+	{
+		Dir = (Target->GetActorLocation() - Muzzle).GetSafeNormal();
+	}
+
+	const FTransform SpawnTransform(Dir.Rotation(), Muzzle);
+	AMagicProjectile* Projectile = GetWorld()->SpawnActorDeferred<AMagicProjectile>(
+		ProjectileClass, SpawnTransform, this, this, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (Projectile)
+	{
+		Projectile->Damage = ProjectileDamage;
+		Projectile->FinishSpawning(SpawnTransform);
 	}
 }
 
