@@ -4,10 +4,12 @@
 #include "Blueprint/UserWidget.h"
 #include "MenuWidget.generated.h"
 
+
 class UButton;
 class UWidgetAnimation;
 class UCodexWidget;
 class UStatWidget;
+class ULoadingFadeWidget;
 
 UCLASS()
 class PROJECT7_API UMenuWidget : public UUserWidget
@@ -82,6 +84,10 @@ protected:
 
     UPROPERTY(EditDefaultsOnly, Category = "Menu|Screens")
     TSubclassOf<UStatWidget> StatWidgetClass;
+
+    // 메뉴의 복귀·불러오기에 사용할 WBP_LoadingFade.
+    UPROPERTY(EditDefaultsOnly, Category = "Menu|Loading")
+    TSubclassOf<ULoadingFadeWidget> LoadingFadeWidgetClass;
 
 private:
     UFUNCTION()

@@ -3,7 +3,10 @@
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Styling/SlateBrush.h"
+#include "Fonts/SlateFontInfo.h"
 #include "TimerManager.h"
+
+// generated.h는 모든 include 중 마지막에 있어야 한다.
 #include "LoadingTransitionSubsystem.generated.h"
 
 class ULoadingFadeWidget;
@@ -29,6 +32,22 @@ public:
     // false이면 이동을 시작하지 못한 것이므로 선택 창을 복원한다.
     bool BeginStageTravel(
         FName LevelName,
+        TSubclassOf<ULoadingFadeWidget> WidgetClass
+    );
+
+    // 메뉴에서 성소로 복귀할 때 로딩을 표시한다.
+    bool BeginSanctuaryReturn(
+        TSubclassOf<ULoadingFadeWidget> WidgetClass
+    );
+
+    // 메뉴에서 저장 데이터를 불러올 때 로딩을 표시한다.
+    bool BeginSavedGameLoad(
+        TSubclassOf<ULoadingFadeWidget> WidgetClass
+    );
+
+    // 타이틀에서 새 게임을 시작할 때 공통 로딩을 사용한다.
+    bool BeginNewGame(
+        TSoftObjectPtr<UWorld> DestinationLevel,
         TSubclassOf<ULoadingFadeWidget> WidgetClass
     );
 
@@ -78,6 +97,10 @@ private:
 
     FText LoadingText;
 
+    // 맵 이동 중에도 복사한 폰트와 외곽선 리소스를 유지한다.
+    UPROPERTY(Transient)
+    FSlateFontInfo LoadingFont;
+
     // 일반 AddToViewport 대신 Viewport에 직접 추가하는
     // 고정 Slate 화면. 출발 맵의 Actor를 참조하지 않는다.
     TSharedPtr<SWidget> StaticCover;
@@ -95,4 +118,22 @@ private:
     bool bWaitingForMap = false;
 
     int32 ReadyAttemptCount = 0;
+
+    // 메뉴에서 요청한 복귀·불러오기의 공통 준비 함수.
+    bool BeginMenuTransition(
+        TSubclassOf<ULoadingFadeWidget> WidgetClass,
+        bool bLoadSave
+    );
+
+    // OP 종료 후 어떤 작업을 실행할지 구분한다.
+    bool bReturningToSanctuary = false;
+    bool bLoadingSavedGame = false;
+
+    // OP가 끝난 뒤 새 게임 초기화를 실행할지 구분한다.
+    bool bStartingNewGame = false;
+
+    // 준비 조건이 연속으로 충족되기 시작한 시각.
+    // 스트리밍이나 복원이 다시 진행되면 초기화한다.
+    double DestinationReadySince = -1.0;
 };
+
