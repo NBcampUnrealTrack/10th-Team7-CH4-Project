@@ -51,6 +51,11 @@ public:
         TSubclassOf<ULoadingFadeWidget> WidgetClass
     );
 
+    // 게임오버 연출이 끝난 뒤 성소 복귀 로딩을 시작한다.
+    bool BeginRespawnTravel(
+        TSubclassOf<ULoadingFadeWidget> WidgetClass
+    );
+
 private:
     // OP 세 개가 모두 끝난 뒤 호출된다.
     UFUNCTION()
@@ -135,5 +140,8 @@ private:
     // 준비 조건이 연속으로 충족되기 시작한 시각.
     // 스트리밍이나 복원이 다시 진행되면 초기화한다.
     double DestinationReadySince = -1.0;
+
+    // 로딩으로 화면을 가린 뒤 사망 복귀 함수를 호출한다.
+    bool bRespawningToSanctuary = false;
 };
 

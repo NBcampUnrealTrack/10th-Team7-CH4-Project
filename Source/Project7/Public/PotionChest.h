@@ -9,6 +9,8 @@ class UBoxComponent;
 class USkeletalMeshComponent;
 class UAnimSequence;
 class UA7GameInstance;
+class UPotionMessageWidget;
+class APlayerController;
 
 UCLASS()
 class PROJECT7_API APotionChest : public AActor, public IInteractable
@@ -57,6 +59,16 @@ protected:
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Chest")
     bool bChestOpened = false;
 
+    // 포션 획득 메시지로 사용할 WBP_MessagePotion을 지정한다.
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly,
+        Category = "Chest|UI")
+    TSubclassOf<UPotionMessageWidget> PotionMessageWidgetClass;
+
+    // 레벨 이동 등으로 상자가 제거될 때 메시지도 정리한다.
+    virtual void EndPlay(
+        const EEndPlayReason::Type EndPlayReason
+    ) override;
+
 private:
     UA7GameInstance* GetA7GameInstance() const;
 
@@ -64,4 +76,28 @@ private:
     void RestoreOpenedState(); 
 
     //임시 저장 테스트
+
+        // 현재 표시 중인 획득 메시지.
+    UPROPERTY(Transient)
+    TObjectPtr<UPotionMessageWidget> PotionMessageWidget;
+
+    // 메시지를 표시한 플레이어 컨트롤러.
+    TWeakObjectPtr<APlayerController> MessageController;
+
+    // 이 메시지에서 직접 일시정지했는지 기록한다.
+    bool bPausedByPotionMessage = false;
+
+    // 획득에 성공했을 때 증가 전·후 보유량을 표시한다.
+    void ShowPotionMessage(
+        AActor* Interactor,
+        int32 PreviousCapacity,
+        int32 NewCapacity
+    );
+
+    // 퇴장 애니메이션이 모두 끝났을 때 호출된다.
+    UFUNCTION()
+    void HandlePotionMessageClosed();
+
+    // 메시지 제거 및 입력 복원.
+    void CleanupPotionMessage(bool bRestoreGameplay);
 };
