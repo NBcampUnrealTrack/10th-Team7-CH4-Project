@@ -848,6 +848,42 @@ void ULoadingTransitionSubsystem::HandleCoverFinished()
 
     bWaitingForMap = true;
 
+    // 화면을 완전히 가린 뒤 기존 사망 복귀 처리를 실행한다.
+    if (bRespawningToSanctuary)
+    {
+        UWorld* World = GetGameInstance()->GetWorld();
+        APlayerController* PC = World
+            ? UGameplayStatics::GetPlayerController(World, 0)
+            : nullptr;
+        AA7GameMode* GM = World
+            ? World->GetAuthGameMode<AA7GameMode>()
+            : nullptr;
+
+        // 기존 함수가 포션·도감 보존과 성소 자동저장을 준비한다.
+        if (!IsValid(GM) || !IsValid(PC) ||
+            !GM->TravelToSanctuaryForRespawn(PC))
+        {
+            if (IsValid(GM) && IsValid(PC))
+            {
+                GM->CancelPlayerRespawn(PC);
+            }
+
+            UE_LOG(LogTemp, Error,
+                TEXT("[Loading] Respawn Travel Failed"));
+
+            FinishTransition();
+
+            // 이동 실패 시 사망한 캐릭터의 월드를 정지한다.
+            if (IsValid(World))
+            {
+                UGameplayStatics::SetGamePaused(World, true);
+            }
+        }
+
+        // 아래의 일반 OpenLevel이 중복 실행되지 않도록 한다.
+        return;
+    }
+
     if (bLoadingSavedGame)
     {
         // 불러오기 목적지는 기존 시스템이 결정한다.
@@ -1197,6 +1233,7 @@ void ULoadingTransitionSubsystem::FinishTransition()
     bReturningToSanctuary = false;
     bLoadingSavedGame = false;
     bStartingNewGame = false;
+    bRespawningToSanctuary = false;
 
     DestinationReadySince = -1.0;
     ReadyAttemptCount = 0;
@@ -1340,3 +1377,79 @@ bool ULoadingTransitionSubsystem::BeginNewGame(
 
     return true;
 }
+// 게임오버 연출 완료 후 사망 복귀 전용 로딩을 시작한다.
+bool ULoadingTransitionSubsystem::BeginRespawnTravel(
+    TSubclassOf<ULoadingFadeWidget> WidgetClass)
+{
+    // 다른 맵 이동과 중복 실행되지 않도록 한다.
+    if (bTransitionActive || !WidgetClass)
+    {
+        return false;
+    }
+
+    UGameInstance* GI = GetGameInstance();
+    UWorld* World = GI ? GI->GetWorld() : nullptr;
+    APlayerController* PC = World
+        ? UGameplayStatics::GetPlayerController(World, 0)
+        : nullptr;
+    AA7GameMode* GM = World
+        ? World->GetAuthGameMode<AA7GameMode>()
+        : nullptr;
+
+    if (!IsValid(World) || !IsValid(PC) || !IsValid(GM) ||
+        !GI->GetGameViewportClient())
+    {
+        UE_LOG(LogTemp, Error,
+            TEXT("[Loading] Respawn Required Object Missing"));
+        return false;
+    }
+
+    // 성소 이름과 실제 맵 패키지를 확인한다.
+    if (GM->SanctuaryLevelName != FName(TEXT("holyplace")) ||
+        !FPackageName::DoesPackageExist(TEXT("/Game/Maps/holyplace")))
+    {
+        UE_LOG(LogTemp, Error,
+            TEXT("[Loading] Respawn Sanctuary Map Invalid"));
+        return false;
+    }
+
+    FadeWidgetClass = WidgetClass;
+    FadeWidget = CreateWidget<ULoadingFadeWidget>(PC, FadeWidgetClass);
+
+    if (!IsValid(FadeWidget.Get()) || !FadeWidget->IsTransitionReady())
+    {
+        ClearFadeWidget();
+        FadeWidgetClass = nullptr;
+        UE_LOG(LogTemp, Error,
+            TEXT("[Loading] Respawn Loading Widget Bindings Missing"));
+        return false;
+    }
+
+    TargetPackageName = TEXT("/Game/Maps/holyplace");
+    bReturningToSanctuary = false;
+    bLoadingSavedGame = false;
+    bStartingNewGame = false;
+    bRespawningToSanctuary = true;
+    bTransitionActive = true;
+    bWaitingForMap = false;
+    DestinationReadySince = -1.0;
+    ReadyAttemptCount = 0;
+
+    FadeWidget->OnCoverFinished.AddUniqueDynamic(
+        this, &ULoadingTransitionSubsystem::HandleCoverFinished);
+    FadeWidget->AddToViewport(1000);
+
+    // 성소 준비와 종료 애니메이션이 끝날 때까지 입력을 차단한다.
+    BlockCurrentInput();
+
+    // 게임오버에서 걸었던 일시정지를 해제하고 로딩 OP를 재생한다.
+    UGameplayStatics::SetGamePaused(World, false);
+    FadeWidget->PlayCover();
+
+    UE_LOG(LogTemp, Log,
+        TEXT("[Loading] Respawn Transition Started"));
+    return true;
+}
+
+
+

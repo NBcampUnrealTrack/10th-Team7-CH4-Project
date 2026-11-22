@@ -1,6 +1,11 @@
 // PlayerCharacter.cpp
 
 #include "PlayerCharacter.h"
+#include "Engine/GameInstance.h"
+#include "LoadingFadeWidget.h"
+#include "LoadingTransitionSubsystem.h"
+#include "GameOverWidget.h"
+#include "Kismet/GameplayStatics.h"
 
 #include "StatComponent.h"
 #include "PlayerHealthComponent.h"
@@ -281,11 +286,11 @@ void APlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCom
 		EIC->BindAction(SprintAction, ETriggerEvent::Started, this, &APlayerCharacter::OnSprintStarted);
 		EIC->BindAction(SprintAction, ETriggerEvent::Completed, this, &APlayerCharacter::OnSprintCompleted);
 	}
-	if (AttackAction)    { EIC->BindAction(AttackAction, ETriggerEvent::Started, this, &APlayerCharacter::OnAttack); }
-	if (Skill1Action)    { EIC->BindAction(Skill1Action, ETriggerEvent::Started, this, &APlayerCharacter::OnSkill1); }
-	if (Skill2Action)    { EIC->BindAction(Skill2Action, ETriggerEvent::Started, this, &APlayerCharacter::OnSkill2); }
-	if (DodgeAction)     { EIC->BindAction(DodgeAction, ETriggerEvent::Started, this, &APlayerCharacter::OnDodge); }
-	if (InteractAction)  { EIC->BindAction(InteractAction, ETriggerEvent::Started, this, &APlayerCharacter::OnInteract); }
+	if (AttackAction) { EIC->BindAction(AttackAction, ETriggerEvent::Started, this, &APlayerCharacter::OnAttack); }
+	if (Skill1Action) { EIC->BindAction(Skill1Action, ETriggerEvent::Started, this, &APlayerCharacter::OnSkill1); }
+	if (Skill2Action) { EIC->BindAction(Skill2Action, ETriggerEvent::Started, this, &APlayerCharacter::OnSkill2); }
+	if (DodgeAction) { EIC->BindAction(DodgeAction, ETriggerEvent::Started, this, &APlayerCharacter::OnDodge); }
+	if (InteractAction) { EIC->BindAction(InteractAction, ETriggerEvent::Started, this, &APlayerCharacter::OnInteract); }
 	if (UsePotionAction) { EIC->BindAction(UsePotionAction, ETriggerEvent::Started, this, &APlayerCharacter::OnUsePotion); }
 }
 
@@ -347,7 +352,7 @@ void APlayerCharacter::OnJumpCompleted()
 	StopJumping();
 }
 
-void APlayerCharacter::OnSprintStarted()   { bWantsSprint = true; }
+void APlayerCharacter::OnSprintStarted() { bWantsSprint = true; }
 void APlayerCharacter::OnSprintCompleted() { bWantsSprint = false; }
 
 void APlayerCharacter::OnAttack()
@@ -852,7 +857,8 @@ void APlayerCharacter::HandleDeath(AController* Killer)
 	BP_OnDied();
 	OnPlayerDied.Broadcast();
 
-	GetWorldTimerManager().SetTimer(RespawnTimerHandle, this, &APlayerCharacter::RequestRespawn, RespawnDelay, false);
+	// 부활 타이머 대신 게임오버 애니메이션 완료를 기다린다.
+	ShowGameOverScreen();
 }
 
 void APlayerCharacter::RequestRespawn()
@@ -1188,4 +1194,96 @@ void APlayerCharacter::HandleSkillUpgraded(EAttackType SkillType)
 		return;
 	}
 	PlayCelebrate();
+}
+
+void APlayerCharacter::ShowGameOverScreen()
+{
+	// 이전 부활 예약이 있으면 취소한다.
+	GetWorldTimerManager().ClearTimer(RespawnTimerHandle);
+
+	if (IsValid(GameOverWidget.Get()))
+	{
+		return;
+	}
+
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	if (!IsValid(PC) || !PC->IsLocalController())
+	{
+		return;
+	}
+
+	if (!GameOverWidgetClass)
+	{
+		UE_LOG(LogTemp, Error,
+			TEXT("[GameOver] Set GameOverWidgetClass In Player Blueprint"));
+		return;
+	}
+
+	GameOverWidget = CreateWidget<UGameOverWidget>(PC, GameOverWidgetClass);
+	if (!IsValid(GameOverWidget.Get()))
+	{
+		UE_LOG(LogTemp, Error, TEXT("[GameOver] Failed To Create Widget"));
+		return;
+	}
+
+	GameOverWidget->OnSequenceFinished.AddUniqueDynamic(
+		this, &APlayerCharacter::HandleGameOverSequenceFinished);
+	GameOverWidget->AddToViewport(500);
+
+	// 게임 입력을 차단하고 마우스 커서를 숨긴다.
+	PC->SetInputMode(FInputModeUIOnly());
+	PC->bShowMouseCursor = false;
+
+	// 월드가 멈춰도 UMG 애니메이션은 재생된다.
+	UGameplayStatics::SetGamePaused(this, true);
+	GameOverWidget->PlayGameOver();
+}
+
+void APlayerCharacter::HandleGameOverSequenceFinished()
+{
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	AA7GameMode* GM = Cast<AA7GameMode>(
+		UGameplayStatics::GetGameMode(this));
+	UGameInstance* GI = GetGameInstance();
+	ULoadingTransitionSubsystem* Loading = GI
+		? GI->GetSubsystem<ULoadingTransitionSubsystem>()
+		: nullptr;
+
+	if (!IsValid(PC) || !IsValid(GM) ||
+		!IsValid(Loading) || !RespawnLoadingWidgetClass)
+	{
+		UE_LOG(LogTemp, Error,
+			TEXT("[GameOver] Respawn Loading Setting Missing"));
+		return;
+	}
+
+	// 기존 시스템에서 사망 복귀를 한 번만 승인받는다.
+	if (!GM->RequestPlayerRespawn(PC))
+	{
+		UE_LOG(LogTemp, Error,
+			TEXT("[GameOver] Respawn Request Rejected"));
+		return;
+	}
+
+	// 즉시 이동하지 않고 로딩 화면이 완전히 덮인 뒤 이동한다.
+	// 도감·포션 정리는 로딩 시스템이 기존 복귀 함수를 호출하여 처리한다.
+	if (!Loading->BeginRespawnTravel(RespawnLoadingWidgetClass))
+	{
+		GM->CancelPlayerRespawn(PC);
+		UE_LOG(LogTemp, Error,
+			TEXT("[GameOver] Could Not Start Respawn Loading"));
+		return;
+	}
+
+	if (IsValid(GameOverWidget.Get()))
+	{
+		GameOverWidget->OnSequenceFinished.RemoveDynamic(
+			this, &APlayerCharacter::HandleGameOverSequenceFinished);
+
+		// 로딩 위젯이 표시된 다음 게임오버 위젯을 제거한다.
+		GameOverWidget->RemoveFromParent();
+		GameOverWidget = nullptr;
+	}
+
+	// 성소 준비와 로딩 ED가 끝나면 로딩 시스템이 입력을 복원한다.
 }
