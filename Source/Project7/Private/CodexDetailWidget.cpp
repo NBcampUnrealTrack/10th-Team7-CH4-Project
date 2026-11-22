@@ -145,6 +145,7 @@ void UCodexDetailWidget::RefreshBonusStat()
         FontInfo.FontObject = BonusFont.Get();
     }
 
+    /*
     // 디자이너 표시 크기가 25가 되도록 환산한다.
     const UUserInterfaceSettings* UISettings =
         GetDefault<UUserInterfaceSettings>();
@@ -153,6 +154,7 @@ void UCodexDetailWidget::RefreshBonusStat()
         25.0f *
         static_cast<float>(UISettings->GetFontDisplayDPI()) /
         static_cast<float>(FontConstants::RenderDPI);
+     */
 
     T_Bonus_Stat->SetFont(FontInfo);
     T_Bonus_Stat->SetText(StatName);
