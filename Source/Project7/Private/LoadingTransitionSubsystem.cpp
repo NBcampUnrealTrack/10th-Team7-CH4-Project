@@ -2,7 +2,10 @@
 
 #include "A7FieldGuideComponent.h"
 #include "A7GameInstance.h"
+#include "A7GameMode.h"
 #include "LoadingFadeWidget.h"
+
+#include "Blueprint/WidgetLayoutLibrary.h"
 
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
@@ -21,18 +24,22 @@
 #include "Styling/CoreStyle.h"
 #include "UObject/UObjectGlobals.h"
 
-#include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SConstraintCanvas.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Text/STextBlock.h"
+
+#include "WorldPartition/WorldPartitionSubsystem.h"
 
 void ULoadingTransitionSubsystem::Initialize(
     FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
 
-    // 맵 이동이 완료됐을 때 새 World를 전달받는다.
+    // 맵 이동 완료 알림을 받는다.
     PostLoadMapHandle =
         FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(
             this,
@@ -55,7 +62,6 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
     FName LevelName,
     TSubclassOf<ULoadingFadeWidget> WidgetClass)
 {
-    // 이미 이동 중이거나 로딩 위젯이 없으면 시작하지 않는다.
     if (bTransitionActive || !WidgetClass)
     {
         return false;
@@ -102,14 +108,13 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         return false;
     }
 
-    // 이 함수는 성소에서 스테이지로 출발할 때만 사용한다.
+    // 일반 스테이지 선택 이동은 성소에서만 허용한다.
     if (UGameplayStatics::GetCurrentLevelName(World, true)
         != TEXT("holyplace"))
     {
         return false;
     }
 
-    // UI 표시와 별개로 실제 이동 시에도 보스 해금을 검사한다.
     if (LevelName == FName(TEXT("boss")) &&
         !Instance->IsBossUnlocked())
     {
@@ -139,13 +144,8 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         return false;
     }
 
-    // 성소에서 불러오면 처리할 몬스터가 없어도
-    // 몬스터 복원 대기 상태가 남을 수 있다.
-    //
-    // 플레이어 복원이 끝났고 처치 기록도 비어 있는 경우에만
-    // 기존 시스템의 완료 함수를 호출한다.
-    //
-    // 처치 기록을 삭제하거나 포션 수량을 변경하지 않는다.
+    // 성소에서 불러온 뒤 처리할 몬스터 기록이 없다면
+    // 남아 있는 몬스터 복원 대기를 완료한다.
     const bool bCanFinishSanctuaryMonsterRestore =
         Instance->bPendingMonsterRestore &&
         !Instance->bPendingContinueRestore &&
@@ -167,7 +167,6 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         }
     }
 
-    // 아직 복원이나 자동 저장이 진행 중이면 이동하지 않는다.
     if (Instance->bPendingContinueRestore ||
         Instance->bPendingMonsterRestore ||
         Instance->bPendingSanctuaryAutoSave)
@@ -198,6 +197,7 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         !FadeWidget->IsTransitionReady())
     {
         ClearFadeWidget();
+        FadeWidgetClass = nullptr;
 
         UE_LOG(
             LogTemp,
@@ -208,10 +208,11 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         return false;
     }
 
-    // 현재 포션 상태를 기존 시스템의 맵 이동 절차로 전달한다.
+    // 기존 시스템의 포션 이동 준비를 사용한다.
     if (!Instance->PreparePotionForLevelTravel())
     {
         ClearFadeWidget();
+        FadeWidgetClass = nullptr;
 
         UE_LOG(
             LogTemp,
@@ -222,12 +223,13 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         return false;
     }
 
-    // 일반 스테이지 재진입에 필요한 몬스터 상태를 준비한다.
+    // 성소에서 일반 스테이지로 다시 들어갈 몬스터 상태를 준비한다.
     if (!Instance->PrepareMonstersForNormalStageEntry())
     {
-        // 이동을 시작하지 못했으므로 포션 이동 예약도 취소한다.
         Instance->CancelPotionLevelTravel();
+
         ClearFadeWidget();
+        FadeWidgetClass = nullptr;
 
         UE_LOG(
             LogTemp,
@@ -238,15 +240,20 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
         return false;
     }
 
-    // 현재 도감 정보를 다음 맵에서도 사용할 수 있게 보관한다.
     if (UA7FieldGuideComponent* FieldGuide =
         Pawn->FindComponentByClass<UA7FieldGuideComponent>())
     {
         Instance->CaptureFieldGuideData(FieldGuide);
     }
 
+    // 이전 메뉴 이동 종류가 남지 않게 초기화한다.
+    bReturningToSanctuary = false;
+    bLoadingSavedGame = false;
+
     bTransitionActive = true;
     bWaitingForMap = false;
+
+    DestinationReadySince = -1.0;
 
     FadeWidget->OnCoverFinished.AddUniqueDynamic(
         this,
@@ -255,11 +262,202 @@ bool ULoadingTransitionSubsystem::BeginStageTravel(
 
     FadeWidget->AddToViewport(1000);
 
-    // 로딩 중 캐릭터 입력과 이동을 막는다.
     BlockCurrentInput();
 
-    // OP 애니메이션이 끝나면 실제 맵 이동을 실행한다.
     FadeWidget->PlayCover();
+
+    return true;
+}
+
+bool ULoadingTransitionSubsystem::BeginSanctuaryReturn(
+    TSubclassOf<ULoadingFadeWidget> WidgetClass)
+{
+    return BeginMenuTransition(WidgetClass, false);
+}
+
+bool ULoadingTransitionSubsystem::BeginSavedGameLoad(
+    TSubclassOf<ULoadingFadeWidget> WidgetClass)
+{
+    return BeginMenuTransition(WidgetClass, true);
+}
+
+bool ULoadingTransitionSubsystem::BeginMenuTransition(
+    TSubclassOf<ULoadingFadeWidget> WidgetClass,
+    bool bLoadSave)
+{
+    if (bTransitionActive || !WidgetClass)
+    {
+        return false;
+    }
+
+    UGameInstance* GI = GetGameInstance();
+    UWorld* World = GI ? GI->GetWorld() : nullptr;
+
+    UA7GameInstance* Instance = Cast<UA7GameInstance>(GI);
+
+    APlayerController* PC = World
+        ? UGameplayStatics::GetPlayerController(World, 0)
+        : nullptr;
+
+    APawn* Pawn = IsValid(PC) ? PC->GetPawn() : nullptr;
+
+    if (!IsValid(World) ||
+        !IsValid(Instance) ||
+        !IsValid(PC) ||
+        !IsValid(Pawn) ||
+        !GI->GetGameViewportClient())
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Loading] Menu Transition: Required Object Missing")
+        );
+
+        return false;
+    }
+
+    // 기존 복원·자동 저장이 진행 중이면 새 요청을 시작하지 않는다.
+    if (Instance->bPendingContinueRestore ||
+        Instance->bPendingHealthRestore ||
+        Instance->bPendingPotionRestore ||
+        Instance->bPendingSanctuaryAutoSave ||
+        !Instance->IsPotionStateRestoredForCurrentPlayer())
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Loading] Menu Transition Blocked: Restore Or Save Pending")
+        );
+
+        return false;
+    }
+
+    UA7FieldGuideComponent* FieldGuide = nullptr;
+
+    if (bLoadSave)
+    {
+        // 저장 데이터 적용은 OP 종료 이후에 실행한다.
+        if (!Instance->DoesSaveExist())
+        {
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[Loading] Load Failed: No Save Data")
+            );
+
+            return false;
+        }
+    }
+    else
+    {
+        AA7GameMode* GameMode =
+            World->GetAuthGameMode<AA7GameMode>();
+
+        if (!IsValid(GameMode) ||
+            GameMode->SanctuaryLevelName != FName(TEXT("holyplace")) ||
+            !FPackageName::DoesPackageExist(
+                TEXT("/Game/Maps/holyplace")))
+        {
+            UE_LOG(
+                LogTemp,
+                Error,
+                TEXT("[Loading] Sanctuary Map Or GameMode Setting Invalid")
+            );
+
+            return false;
+        }
+
+        FieldGuide =
+            Pawn->FindComponentByClass<UA7FieldGuideComponent>();
+
+        if (!IsValid(FieldGuide))
+        {
+            UE_LOG(
+                LogTemp,
+                Error,
+                TEXT("[Loading] Sanctuary Return: FieldGuide Missing")
+            );
+
+            return false;
+        }
+    }
+
+    FadeWidgetClass = WidgetClass;
+
+    FadeWidget = CreateWidget<ULoadingFadeWidget>(
+        PC,
+        FadeWidgetClass
+    );
+
+    if (!IsValid(FadeWidget.Get()) ||
+        !FadeWidget->IsTransitionReady())
+    {
+        ClearFadeWidget();
+        FadeWidgetClass = nullptr;
+
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Loading] Menu Loading Widget Bindings Missing")
+        );
+
+        return false;
+    }
+
+    if (!bLoadSave)
+    {
+        // 성소로 가져갈 포션·도감 데이터를 보관한다.
+        // 재충전과 자동 저장은 성소 GameMode가 처리한다.
+        if (!Instance->PreparePotionForLevelTravel())
+        {
+            ClearFadeWidget();
+            FadeWidgetClass = nullptr;
+
+            UE_LOG(
+                LogTemp,
+                Warning,
+                TEXT("[Loading] Sanctuary Return: Potion Preparation Failed")
+            );
+
+            return false;
+        }
+
+        Instance->CaptureFieldGuideData(FieldGuide);
+    }
+
+    bReturningToSanctuary = !bLoadSave;
+    bLoadingSavedGame = bLoadSave;
+
+    bTransitionActive = true;
+    bWaitingForMap = false;
+
+    DestinationReadySince = -1.0;
+
+    // 불러오기의 목적지는 기존 ContinueSavedGame이 결정한다.
+    TargetPackageName = bLoadSave
+        ? FString()
+        : FString(TEXT("/Game/Maps/holyplace"));
+
+    FadeWidget->OnCoverFinished.AddUniqueDynamic(
+        this,
+        &ULoadingTransitionSubsystem::HandleCoverFinished
+    );
+
+    FadeWidget->AddToViewport(1000);
+
+    // 메뉴의 일시정지를 해제해도 캐릭터는 움직이지 않도록 잠근다.
+    BlockCurrentInput();
+
+    UGameplayStatics::SetGamePaused(World, false);
+
+    FadeWidget->PlayCover();
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Loading] Menu Transition Started: %s"),
+        bLoadSave ? TEXT("Load Save") : TEXT("Return To Sanctuary")
+    );
 
     return true;
 }
@@ -300,7 +498,9 @@ void ULoadingTransitionSubsystem::BlockCurrentInput()
 
     if (IsValid(FadeWidget.Get()))
     {
-        InputMode.SetWidgetToFocus(FadeWidget->TakeWidget());
+        InputMode.SetWidgetToFocus(
+            FadeWidget->TakeWidget()
+        );
     }
 
     PC->SetInputMode(InputMode);
@@ -347,30 +547,204 @@ void ULoadingTransitionSubsystem::ShowStaticCover()
         return;
     }
 
-    // 로딩 위젯에 설정된 캐릭터 이미지와 텍스트를 가져온다.
-    CharacterBrush = FSlateBrush();
-    LoadingText = FText::FromString(TEXT("Now Loading..."));
+    RemoveStaticCover();
 
-    if (UImage* CharacterImage = Cast<UImage>(
-        FadeWidget->GetWidgetFromName(TEXT("IM_Character"))))
+    // WBP의 실제 표시 좌표를 임시 Slate 화면의 좌표로 변환한다.
+    const FGeometry ViewportGeometry =
+        UWidgetLayoutLibrary::GetViewportWidgetGeometry(
+            FadeWidget.Get()
+        );
+
+    const auto ReadDisplayGeometry =
+        [&ViewportGeometry](
+            UWidget* Widget,
+            FVector2D& Position,
+            FVector2D& LocalSize,
+            FVector2D& DisplaySize
+            ) -> bool
+    {
+        if (!IsValid(Widget) ||
+            Widget->GetVisibility() == ESlateVisibility::Hidden ||
+            Widget->GetVisibility() == ESlateVisibility::Collapsed)
+        {
+            return false;
+        }
+
+        const FGeometry Geometry =
+            Widget->GetCachedGeometry();
+
+        LocalSize = Geometry.GetLocalSize();
+
+        if (LocalSize.X <= KINDA_SMALL_NUMBER ||
+            LocalSize.Y <= KINDA_SMALL_NUMBER)
+        {
+            return false;
+        }
+
+        Position = ViewportGeometry.AbsoluteToLocal(
+            Geometry.LocalToAbsolute(
+                FVector2D::ZeroVector
+            )
+        );
+
+        const FVector2D Right =
+            ViewportGeometry.AbsoluteToLocal(
+                Geometry.LocalToAbsolute(
+                    FVector2D(LocalSize.X, 0.0f)
+                )
+            );
+
+        const FVector2D Bottom =
+            ViewportGeometry.AbsoluteToLocal(
+                Geometry.LocalToAbsolute(
+                    FVector2D(0.0f, LocalSize.Y)
+                )
+            );
+
+        DisplaySize = FVector2D(
+            (Right - Position).Size(),
+            (Bottom - Position).Size()
+        );
+
+        return
+            DisplaySize.X > KINDA_SMALL_NUMBER &&
+            DisplaySize.Y > KINDA_SMALL_NUMBER;
+    };
+
+    TSharedRef<SConstraintCanvas> ContentCanvas =
+        SNew(SConstraintCanvas);
+
+    UImage* CharacterImage = Cast<UImage>(
+        FadeWidget->GetWidgetFromName(TEXT("IM_Character"))
+    );
+
+    FVector2D ImagePosition = FVector2D::ZeroVector;
+    FVector2D ImageLocalSize = FVector2D::ZeroVector;
+    FVector2D ImageDisplaySize = FVector2D::ZeroVector;
+
+    const bool bImageReady = ReadDisplayGeometry(
+        CharacterImage,
+        ImagePosition,
+        ImageLocalSize,
+        ImageDisplaySize
+    );
+
+    if (bImageReady)
     {
         CharacterBrush = CharacterImage->GetBrush();
+
+        // 이미지 원본 크기 대신 WBP의 실제 표시 크기를 사용한다.
+        ContentCanvas->AddSlot()
+            .Anchors(FAnchors(0.0f, 0.0f))
+            .Alignment(FVector2D::ZeroVector)
+            .Offset(
+                FMargin(
+                    ImagePosition.X,
+                    ImagePosition.Y,
+                    ImageDisplaySize.X,
+                    ImageDisplaySize.Y
+                )
+            )
+            .AutoSize(false)
+            .ZOrder(0.0f)
+            [
+                SNew(SImage)
+                    .Image(&CharacterBrush)
+                    .ColorAndOpacity(
+                        CharacterImage->GetColorAndOpacity()
+                    )
+                    .RenderOpacity(
+                        CharacterImage->GetRenderOpacity()
+                    )
+            ];
     }
 
-    if (UTextBlock* Text = Cast<UTextBlock>(
-        FadeWidget->GetWidgetFromName(TEXT("T_Loading"))))
+    UTextBlock* Text = Cast<UTextBlock>(
+        FadeWidget->GetWidgetFromName(TEXT("T_Loading"))
+    );
+
+    FVector2D TextPosition = FVector2D::ZeroVector;
+    FVector2D TextLocalSize = FVector2D::ZeroVector;
+    FVector2D TextDisplaySize = FVector2D::ZeroVector;
+
+    const bool bTextReady = ReadDisplayGeometry(
+        Text,
+        TextPosition,
+        TextLocalSize,
+        TextDisplaySize
+    );
+
+    if (bTextReady)
     {
         LoadingText = Text->GetText();
+
+        // 폰트 크기·서체·외곽선 설정을 복사한다.
+        LoadingFont = Text->GetFont();
+
+        ContentCanvas->AddSlot()
+            .Anchors(FAnchors(0.0f, 0.0f))
+            .Alignment(FVector2D::ZeroVector)
+            .Offset(
+                FMargin(
+                    TextPosition.X,
+                    TextPosition.Y,
+                    TextDisplaySize.X,
+                    TextDisplaySize.Y
+                )
+            )
+            .AutoSize(false)
+            .ZOrder(1.0f)
+            [
+                // 원래 텍스트 영역에 실제 표시 배율을 적용한다.
+                SNew(SScaleBox)
+                    .Stretch(EStretch::Fill)
+                    [
+                        SNew(SBox)
+                            .WidthOverride(TextLocalSize.X)
+                            .HeightOverride(TextLocalSize.Y)
+                            [
+                                SNew(STextBlock)
+                                    .Text(LoadingText)
+                                    .Font(LoadingFont)
+                                    .ColorAndOpacity(
+                                        Text->GetColorAndOpacity()
+                                    )
+                                    .ShadowOffset(
+                                        Text->GetShadowOffset()
+                                    )
+                                    .ShadowColorAndOpacity(
+                                        Text->GetShadowColorAndOpacity()
+                                    )
+                                    .RenderOpacity(
+                                        Text->GetRenderOpacity()
+                                    )
+                            ]
+                    ]
+            ];
     }
 
-    // 맵 이동 중 기존 World의 UMG가 제거되어도
-    // 검은 화면이 유지되도록 Viewport에 Slate 화면을 표시한다.
+    if (!bImageReady || !bTextReady)
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT(
+                "[Loading] Cover Geometry Missing "
+                "| Image=%d Text=%d"
+            ),
+            bImageReady,
+            bTextReady
+        );
+    }
+
+    // 맵이 바뀌어도 유지할 검은 배경과 고정 이미지·텍스트.
     StaticCover =
         SNew(SOverlay)
 
         + SOverlay::Slot()
         [
             SNew(SBorder)
+                .Padding(FMargin(0.0f))
                 .BorderImage(
                     FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"))
                 )
@@ -378,28 +752,8 @@ void ULoadingTransitionSubsystem::ShowStaticCover()
         ]
 
         + SOverlay::Slot()
-        .HAlign(HAlign_Right)
-        .VAlign(VAlign_Bottom)
-        .Padding(FMargin(40.0f))
         [
-            SNew(SHorizontalBox)
-
-                + SHorizontalBox::Slot()
-                .AutoWidth()
-                .VAlign(VAlign_Center)
-                .Padding(FMargin(0.0f, 0.0f, 16.0f, 0.0f))
-                [
-                    SNew(STextBlock)
-                        .Text(LoadingText)
-                        .ColorAndOpacity(FLinearColor::White)
-                ]
-
-                + SHorizontalBox::Slot()
-                .AutoWidth()
-                [
-                    SNew(SImage)
-                        .Image(&CharacterBrush)
-                ]
+            ContentCanvas
         ];
 
     Viewport->AddViewportWidgetContent(
@@ -408,6 +762,12 @@ void ULoadingTransitionSubsystem::ShowStaticCover()
     );
 
     CoverViewport = Viewport;
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Loading] Static Cover Layout Copied From WBP")
+    );
 }
 
 void ULoadingTransitionSubsystem::RemoveStaticCover()
@@ -434,18 +794,74 @@ void ULoadingTransitionSubsystem::HandleCoverFinished()
         return;
     }
 
-    // 기존 로딩 위젯을 제거하기 전에 검은 덮개부터 표시한다.
+    UA7GameInstance* Instance =
+        Cast<UA7GameInstance>(GetGameInstance());
+
+    if (!IsValid(Instance))
+    {
+        FinishTransition();
+        return;
+    }
+
+    // 기존 UMG가 제거되기 전에 임시 검은 화면을 표시한다.
     ShowStaticCover();
 
     ClearFadeWidget();
+
+    // 이전 Controller의 잠금을 정리한다.
     RestoreCurrentInput();
 
+    // 실제 맵 이동 요청 전까지 게임 입력은 다시 받지 않게 한다.
+    if (APlayerController* PC =
+        UGameplayStatics::GetPlayerController(GetGameInstance(), 0))
+    {
+        FInputModeUIOnly InputMode;
+
+        PC->SetInputMode(InputMode);
+        PC->bShowMouseCursor = false;
+    }
+
     bWaitingForMap = true;
+
+    if (bLoadingSavedGame)
+    {
+        // 화면이 완전히 덮인 뒤 기존 불러오기 시스템을 호출한다.
+        UE_LOG(
+            LogTemp,
+            Log,
+            TEXT("[Loading] Covered - Requesting Saved Game")
+        );
+
+        if (!Instance->ContinueSavedGame())
+        {
+            UE_LOG(
+                LogTemp,
+                Error,
+                TEXT("[Loading] ContinueSavedGame Failed")
+            );
+
+            FinishTransition();
+        }
+
+        return;
+    }
+
+    if (bReturningToSanctuary)
+    {
+        // 성소 도착 후 재충전·처치 기록 초기화·자동 저장을 요청한다.
+        Instance->bPendingSanctuaryAutoSave = true;
+
+        UE_LOG(
+            LogTemp,
+            Log,
+            TEXT("[Loading] Covered - Returning To Sanctuary")
+        );
+    }
 
     UE_LOG(
         LogTemp,
         Log,
-        TEXT("[Loading] Opening Stage: %s"),
+        TEXT("[Loading] Opening Map: %s"),
         *TargetPackageName
     );
 
@@ -466,36 +882,62 @@ void ULoadingTransitionSubsystem::HandlePostLoadMap(
         return;
     }
 
-    // 다른 맵의 로딩 완료 알림은 처리하지 않는다.
-    if (LoadedWorld->GetOutermost()->GetName()
-        != TargetPackageName)
-    {
-        // PIE에서는 맵 이름에 접두사가 붙으므로
-        // 접두사를 제거한 짧은 이름으로도 비교한다.
-        const FString ExpectedName =
-            FPackageName::GetShortName(TargetPackageName);
+    FString ExpectedName;
 
-        if (UGameplayStatics::GetCurrentLevelName(
-            LoadedWorld, true) != ExpectedName)
+    if (bLoadingSavedGame)
+    {
+        UA7GameInstance* Instance =
+            Cast<UA7GameInstance>(GetGameInstance());
+
+        if (!IsValid(Instance) ||
+            Instance->SavedLevelName.IsEmpty())
         {
             return;
         }
+
+        ExpectedName = FPackageName::GetShortName(
+            Instance->SavedLevelName
+        );
+    }
+    else
+    {
+        ExpectedName = FPackageName::GetShortName(
+            TargetPackageName
+        );
+    }
+
+    const FString LoadedName =
+        UGameplayStatics::GetCurrentLevelName(
+            LoadedWorld,
+            true
+        );
+
+    if (LoadedName != ExpectedName)
+    {
+        return;
     }
 
     bWaitingForMap = false;
+
     DestinationWorld = LoadedWorld;
+    DestinationReadySince = -1.0;
     ReadyAttemptCount = 0;
 
-    // 새 맵의 Controller 입력도 잠근다.
     BlockCurrentInput();
 
-    // 맵이 열린 뒤 플레이어와 포션 복원이 끝났는지 확인한다.
     LoadedWorld->GetTimerManager().SetTimer(
         ReadyTimerHandle,
         this,
         &ULoadingTransitionSubsystem::CheckDestinationReady,
         0.1f,
         true
+    );
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Loading] Destination Loaded: %s - Waiting For Restore"),
+        *LoadedName
     );
 }
 
@@ -510,55 +952,138 @@ void ULoadingTransitionSubsystem::CheckDestinationReady()
 
     BlockCurrentInput();
 
-    // 준비 상태가 끝나지 않을 경우 무한 대기를 방지한다.
     ++ReadyAttemptCount;
-
-    if (ReadyAttemptCount > 300)
-    {
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[Loading] Destination Readiness Timed Out")
-        );
-
-        FinishTransition();
-        return;
-    }
-
-    APlayerController* PC =
-        UGameplayStatics::GetPlayerController(World, 0);
 
     UA7GameInstance* Instance =
         Cast<UA7GameInstance>(GetGameInstance());
 
-    if (!World->HasBegunPlay() ||
-        !IsValid(PC) ||
-        !IsValid(PC->GetPawn()) ||
-        !IsValid(Instance))
+    APlayerController* PC =
+        UGameplayStatics::GetPlayerController(World, 0);
+
+    APawn* Pawn = IsValid(PC) ? PC->GetPawn() : nullptr;
+
+    // 조건이 깨지면 연속 준비 시간도 초기화한다.
+    const auto WaitForNextCheck = [this]()
     {
+        DestinationReadySince = -1.0;
+    };
+
+    // 준비가 오래 걸려도 화면을 강제로 걷지 않는다.
+    // 대기 상태만 주기적으로 로그에 남긴다.
+    if (ReadyAttemptCount % 300 == 0 && IsValid(Instance))
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT(
+                "[Loading] Still Waiting "
+                "| Continue=%d Health=%d Potion=%d "
+                "Monster=%d AutoSave=%d"
+            ),
+            Instance->bPendingContinueRestore,
+            Instance->bPendingHealthRestore,
+            Instance->bPendingPotionRestore,
+            Instance->bPendingMonsterRestore,
+            Instance->bPendingSanctuaryAutoSave
+        );
+    }
+
+    if (!World->HasBegunPlay() ||
+        !IsValid(Instance) ||
+        !IsValid(PC) ||
+        !IsValid(Pawn) ||
+        !Pawn->HasActorBegunPlay())
+    {
+        WaitForNextCheck();
         return;
     }
 
-    // 기존 시스템이 새 플레이어의 포션 복원을 끝낼 때까지 기다린다.
-    if (Instance->bPendingPotionRestore ||
+    // 플레이어 위치·체력·포션과 성소 자동 저장 완료를 기다린다.
+    if (Instance->bPendingContinueRestore ||
+        Instance->bPendingHealthRestore ||
+        Instance->bPendingPotionRestore ||
+        Instance->bPendingSanctuaryAutoSave ||
         !Instance->IsPotionStateRestoredForCurrentPlayer())
     {
+        WaitForNextCheck();
         return;
     }
 
-    // 일반 Level Streaming의 상태 변경이 끝날 때까지 기다린다.
+    UA7FieldGuideComponent* FieldGuide =
+        Pawn->FindComponentByClass<UA7FieldGuideComponent>();
+
+    if (!IsValid(FieldGuide) || !FieldGuide->FieldGuideData)
+    {
+        WaitForNextCheck();
+        return;
+    }
+
+    // 저장된 도감 정보가 실제 플레이어에 반영됐는지 확인한다.
+    for (const FName& EntryID : Instance->SavedGuideEntries)
+    {
+        if (!FieldGuide->IsEntryRegistered(EntryID))
+        {
+            WaitForNextCheck();
+            return;
+        }
+    }
+
+    if (bLoadingSavedGame && Instance->bPendingMonsterRestore)
+    {
+        if (Instance->CurrentDeadMonsterIDs.IsEmpty())
+        {
+            // 적용할 처치 기록이 없으면 몬스터 복원 대기를 완료한다.
+            Instance->CompleteMonsterRestore();
+        }
+        else
+        {
+            // 처치 기록이 있으면 실제 복원 담당 코드가
+            // CompleteMonsterRestore를 호출할 때까지 기다린다.
+            WaitForNextCheck();
+            return;
+        }
+    }
+
+    // 일반 서브레벨의 로딩·표시 변경 완료를 확인한다.
     for (ULevelStreaming* Streaming : World->GetStreamingLevels())
     {
         if (IsValid(Streaming) &&
             Streaming->IsStreamingStatePending())
         {
+            WaitForNextCheck();
             return;
         }
     }
 
-    World->GetTimerManager().ClearTimer(ReadyTimerHandle);
+    // World Partition을 사용하는 맵도 확인한다.
+    if (UWorldPartitionSubsystem* Partition =
+        World->GetSubsystem<UWorldPartitionSubsystem>())
+    {
+        if (!Partition->IsAllStreamingCompleted())
+        {
+            WaitForNextCheck();
+            return;
+        }
+    }
 
-    // 목적지의 새 Controller를 소유자로 로딩 위젯을 다시 만든다.
+    // 모든 조건이 0.5초 동안 유지된 뒤 ED를 실행한다.
+    const double Now = World->GetRealTimeSeconds();
+
+    if (DestinationReadySince < 0.0)
+    {
+        DestinationReadySince = Now;
+        return;
+    }
+
+    if (Now - DestinationReadySince < 0.5)
+    {
+        return;
+    }
+
+    World->GetTimerManager().ClearTimer(
+        ReadyTimerHandle
+    );
+
     FadeWidget = CreateWidget<ULoadingFadeWidget>(
         PC,
         FadeWidgetClass
@@ -567,13 +1092,14 @@ void ULoadingTransitionSubsystem::CheckDestinationReady()
     if (!IsValid(FadeWidget.Get()) ||
         !FadeWidget->IsTransitionReady())
     {
+        ClearFadeWidget();
+
         UE_LOG(
             LogTemp,
             Error,
-            TEXT("[Loading] Destination Fade Widget Failed")
+            TEXT("[Loading] Reveal Widget Failed - Keeping Cover")
         );
 
-        FinishTransition();
         return;
     }
 
@@ -585,7 +1111,7 @@ void ULoadingTransitionSubsystem::CheckDestinationReady()
         &ULoadingTransitionSubsystem::HandleRevealFinished
     );
 
-    // 새 UMG가 검은 화면을 덮은 다음 임시 Slate 덮개를 제거한다.
+    // 새 로딩 UMG가 덮은 다음 임시 화면을 제거한다.
     RemoveStaticCover();
 
     BlockCurrentInput();
@@ -593,7 +1119,7 @@ void ULoadingTransitionSubsystem::CheckDestinationReady()
     UE_LOG(
         LogTemp,
         Log,
-        TEXT("[Loading] Destination Ready - Playing ED")
+        TEXT("[Loading] Restore And Streaming Ready - Playing ED")
     );
 
     FadeWidget->PlayReveal();
@@ -630,9 +1156,19 @@ void ULoadingTransitionSubsystem::FinishTransition()
     bTransitionActive = false;
     bWaitingForMap = false;
 
+    // 이동 종류도 반드시 초기화한다.
+    // 다음 스테이지 이동이 이전 불러오기 동작으로 실행되지 않게 한다.
+    bReturningToSanctuary = false;
+    bLoadingSavedGame = false;
+
+    DestinationReadySince = -1.0;
+    ReadyAttemptCount = 0;
+
     if (UWorld* World = DestinationWorld.Get())
     {
-        World->GetTimerManager().ClearTimer(ReadyTimerHandle);
+        World->GetTimerManager().ClearTimer(
+            ReadyTimerHandle
+        );
     }
 
     ClearFadeWidget();
@@ -640,6 +1176,7 @@ void ULoadingTransitionSubsystem::FinishTransition()
     RestoreCurrentInput();
 
     DestinationWorld.Reset();
+
     FadeWidgetClass = nullptr;
     TargetPackageName.Empty();
 }

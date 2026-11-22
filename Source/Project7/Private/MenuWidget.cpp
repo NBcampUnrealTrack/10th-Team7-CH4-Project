@@ -1,28 +1,24 @@
 #include "MenuWidget.h"
 
-// 프로젝트의 게임 시스템.
 #include "A7FieldGuideComponent.h"
 #include "A7GameInstance.h"
-#include "A7GameMode.h"
-
-// 메뉴에서 사용하는 화면.
 #include "CodexWidget.h"
+#include "LoadingFadeWidget.h"
+#include "LoadingTransitionSubsystem.h"
 #include "StatWidget.h"
 
-// 위젯 애니메이션과 버튼.
 #include "Animation/WidgetAnimation.h"
 #include "Components/Button.h"
 
-// 월드와 플레이어.
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
+
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 
-// 키보드 입력 처리.
 #include "Input/Reply.h"
 #include "InputCoreTypes.h"
 
-// 맵 이동, 게임 종료, 맵 파일 존재 확인.
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/PackageName.h"
@@ -57,9 +53,14 @@ void UMenuWidget::NativeOnInitialized()
         );
     }
 
+    // 저장·불러오기·복귀·타이틀·종료는
+    // Blueprint 확인 팝업의 Yes에서 호출한다.
+    // 여기서 버튼 클릭에 직접 연결하지 않는다.
+
     if (AN_Menu_Bot_ED)
     {
         FWidgetAnimationDynamicEvent FinishedEvent;
+
         FinishedEvent.BindDynamic(
             this,
             &UMenuWidget::HandleCloseAnimationFinished
@@ -76,7 +77,7 @@ void UMenuWidget::NativeConstruct()
 {
     Super::NativeConstruct();
 
-    // 메뉴를 열 때 상태를 초기화한다.
+    // 메뉴를 다시 열 때 닫기·불러오기 상태를 초기화한다.
     bClosing = false;
     bCloseCompleted = false;
     bLoadRequested = false;
@@ -103,8 +104,7 @@ void UMenuWidget::NativeDestruct()
 {
     bCloseCompleted = true;
 
-    // 레벨 이동 등으로 메뉴가 제거되면
-    // 메뉴에서 연 화면도 함께 정리한다.
+    // 메뉴가 제거될 때 메뉴에서 연 화면도 정리한다.
     ClearChildScreens();
 
     Super::NativeDestruct();
@@ -144,8 +144,7 @@ void UMenuWidget::RequestCloseMenu()
         BTN_ESC->SetIsEnabled(false);
     }
 
-    // 등장 애니메이션과 퇴장 애니메이션이
-    // 같은 속성을 동시에 변경하지 않도록 한다.
+    // 등장 중에 닫기를 눌렀다면 등장 애니메이션을 중단한다.
     if (AN_Menu_Bot_OP)
     {
         StopAnimation(AN_Menu_Bot_OP.Get());
@@ -189,7 +188,6 @@ void UMenuWidget::FinishCloseMenu()
 
     bCloseCompleted = true;
 
-    // 위젯 제거 전에 플레이어 참조를 확보한다.
     APlayerController* PlayerController = GetOwningPlayer();
 
     RemoveFromParent();
@@ -199,6 +197,7 @@ void UMenuWidget::FinishCloseMenu()
     if (IsValid(PlayerController))
     {
         FInputModeGameOnly InputMode;
+
         PlayerController->SetInputMode(InputMode);
         PlayerController->bShowMouseCursor = false;
     }
@@ -214,6 +213,7 @@ void UMenuWidget::FocusScreen(UUserWidget* Screen)
     }
 
     FInputModeUIOnly InputMode;
+
     InputMode.SetWidgetToFocus(Screen->TakeWidget());
     InputMode.SetLockMouseToViewportBehavior(
         EMouseLockMode::DoNotLock
@@ -237,8 +237,9 @@ void UMenuWidget::HandleCodexClicked()
         UE_LOG(
             LogTemp,
             Warning,
-            TEXT("[Menu] CodexWidgetClass or PlayerController missing")
+            TEXT("[Menu] CodexWidgetClass Or PlayerController Missing")
         );
+
         return;
     }
 
@@ -254,8 +255,9 @@ void UMenuWidget::HandleCodexClicked()
         UE_LOG(
             LogTemp,
             Warning,
-            TEXT("[Menu] FieldGuideComponent missing")
+            TEXT("[Menu] FieldGuideComponent Missing")
         );
+
         return;
     }
 
@@ -264,12 +266,12 @@ void UMenuWidget::HandleCodexClicked()
         CodexWidgetClass
     );
 
-    if (!IsValid(MenuCodexWidget))
+    if (!IsValid(MenuCodexWidget.Get()))
     {
         return;
     }
 
-    // 기존 도감의 데이터 연결과 초기 선택 규칙을 사용한다.
+    // 현재 플레이어가 보유한 도감 정보를 전달한다.
     MenuCodexWidget->SetFieldGuideComponent(FieldGuide);
     MenuCodexWidget->SelectEntryForOpen(NAME_None);
 
@@ -280,12 +282,13 @@ void UMenuWidget::HandleCodexClicked()
 
     bChildScreenOpen = true;
 
-    // 제거하지 않고 숨겨서 메뉴의 상태를 유지한다.
+    // 도감 뒤에 메뉴가 보이지 않도록 숨긴다.
     SetVisibility(ESlateVisibility::Hidden);
 
     UGameplayStatics::SetGamePaused(this, true);
 
     MenuCodexWidget->AddToViewport(30);
+
     FocusScreen(MenuCodexWidget.Get());
 }
 
@@ -303,8 +306,9 @@ void UMenuWidget::HandleStatClicked()
         UE_LOG(
             LogTemp,
             Warning,
-            TEXT("[Menu] StatWidgetClass or PlayerController missing")
+            TEXT("[Menu] StatWidgetClass Or PlayerController Missing")
         );
+
         return;
     }
 
@@ -313,7 +317,7 @@ void UMenuWidget::HandleStatClicked()
         StatWidgetClass
     );
 
-    if (!IsValid(MenuStatWidget))
+    if (!IsValid(MenuStatWidget.Get()))
     {
         return;
     }
@@ -330,6 +334,7 @@ void UMenuWidget::HandleStatClicked()
     UGameplayStatics::SetGamePaused(this, true);
 
     MenuStatWidget->AddToViewport(30);
+
     FocusScreen(MenuStatWidget.Get());
 }
 
@@ -340,16 +345,15 @@ void UMenuWidget::HandleChildCloseRequested()
         return;
     }
 
-    // 메뉴에서 연 도감 또는 스탯 화면을 정리한다.
     ClearChildScreens();
 
-    // 숨겨진 메뉴도 제거하고 게임 입력을 복원한다.
+    // 도감·스탯을 닫으면 메뉴를 다시 표시하지 않고 플레이로 복귀한다.
     FinishCloseMenu();
 }
 
 void UMenuWidget::ClearChildScreens()
 {
-    if (IsValid(MenuCodexWidget))
+    if (IsValid(MenuCodexWidget.Get()))
     {
         MenuCodexWidget->OnCloseRequested.RemoveDynamic(
             this,
@@ -360,7 +364,7 @@ void UMenuWidget::ClearChildScreens()
         MenuCodexWidget = nullptr;
     }
 
-    if (IsValid(MenuStatWidget))
+    if (IsValid(MenuStatWidget.Get()))
     {
         MenuStatWidget->OnCloseRequested.RemoveDynamic(
             this,
@@ -384,10 +388,10 @@ void UMenuWidget::HandleSaveClicked()
         return;
     }
 
-    UA7GameInstance* GameInstance =
+    UA7GameInstance* Instance =
         Cast<UA7GameInstance>(GetGameInstance());
 
-    if (!IsValid(GameInstance))
+    if (!IsValid(Instance))
     {
         UE_LOG(
             LogTemp,
@@ -398,10 +402,8 @@ void UMenuWidget::HandleSaveClicked()
         return;
     }
 
-    const bool bSaveSuccess =
-        GameInstance->SaveGameData();
-
-    if (!bSaveSuccess)
+    // 실제 저장은 기존 시스템이 담당한다.
+    if (!Instance->SaveGameData())
     {
         UE_LOG(
             LogTemp,
@@ -418,7 +420,7 @@ void UMenuWidget::HandleSaveClicked()
         TEXT("[Menu] Save Completed")
     );
 
-    // 저장에 성공하면 메뉴를 닫고 플레이로 돌아간다.
+    // 저장이 성공하면 메뉴를 닫고 플레이 화면으로 돌아간다.
     FinishCloseMenu();
 }
 
@@ -432,26 +434,31 @@ void UMenuWidget::HandleLoadClicked()
         return;
     }
 
-    UA7GameInstance* GameInstance =
-        Cast<UA7GameInstance>(GetGameInstance());
+    UGameInstance* GI = GetGameInstance();
 
-    if (!IsValid(GameInstance))
+    ULoadingTransitionSubsystem* Loading = GI
+        ? GI->GetSubsystem<ULoadingTransitionSubsystem>()
+        : nullptr;
+
+    if (!IsValid(Loading))
     {
         UE_LOG(
             LogTemp,
             Error,
-            TEXT("[Menu] Load Failed: GameInstance Missing")
+            TEXT("[Menu] Loading Subsystem Missing")
         );
 
         return;
     }
 
-    if (!GameInstance->DoesSaveExist())
+    // 직접 불러오지 않고 먼저 로딩 OP를 실행한다.
+    // OP 완료 후 서브시스템이 ContinueSavedGame을 호출한다.
+    if (!Loading->BeginSavedGameLoad(LoadingFadeWidgetClass))
     {
         UE_LOG(
             LogTemp,
             Warning,
-            TEXT("[Menu] Load Failed: No Save Data")
+            TEXT("[Menu] Could Not Start Load Transition")
         );
 
         return;
@@ -459,32 +466,26 @@ void UMenuWidget::HandleLoadClicked()
 
     bLoadRequested = true;
 
-    // 저장된 맵을 다시 열고 플레이어 상태 복원을 요청한다.
-    const bool bLoadSuccess =
-        GameInstance->ContinueSavedGame();
+    // 제거되기 전에 Controller를 보관한다.
+    APlayerController* PC = GetOwningPlayer();
 
-    if (!bLoadSuccess)
+    FinishCloseMenu();
+
+    // 메뉴 닫기가 GameOnly로 변경하므로 로딩용 입력 모드로 되돌린다.
+    // 이동·시점 잠금은 로딩 서브시스템이 유지한다.
+    if (IsValid(PC))
     {
-        bLoadRequested = false;
+        FInputModeUIOnly InputMode;
 
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[Menu] Load Request Failed")
-        );
-
-        return;
+        PC->SetInputMode(InputMode);
+        PC->bShowMouseCursor = false;
     }
 
     UE_LOG(
         LogTemp,
         Log,
-        TEXT("[Menu] Load Requested")
+        TEXT("[Menu] Load Transition Requested")
     );
-
-    // 맵 이동 전에 메뉴를 제거하고
-    // 일시정지와 UI 입력 모드를 해제한다.
-    FinishCloseMenu();
 }
 
 void UMenuWidget::HandleSanctuaryConfirmed()
@@ -497,128 +498,61 @@ void UMenuWidget::HandleSanctuaryConfirmed()
         return;
     }
 
-    UWorld* World = GetWorld();
-    APlayerController* PC = GetOwningPlayer();
-
-    UA7GameInstance* Instance =
-        Cast<UA7GameInstance>(GetGameInstance());
-
-    if (!IsValid(World) ||
-        !IsValid(PC) ||
-        !IsValid(Instance))
-    {
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[Menu] Sanctuary Return Failed: Required Object Missing")
-        );
-
-        return;
-    }
-
-    const FName SanctuaryMapName = TEXT("holyplace");
-
     // 이미 성소라면 다시 로딩하지 않고 메뉴만 닫는다.
-    if (UGameplayStatics::GetCurrentLevelName(World, true)
-        == SanctuaryMapName.ToString())
+    if (UGameplayStatics::GetCurrentLevelName(this, true)
+        == TEXT("holyplace"))
     {
         FinishCloseMenu();
         return;
     }
 
-    // 기존 자동 저장 함수는 GameMode의 SanctuaryLevelName과
-    // 현재 맵 이름을 비교하므로 설정이 일치해야 한다.
-    AA7GameMode* GameMode =
-        World->GetAuthGameMode<AA7GameMode>();
+    UGameInstance* GI = GetGameInstance();
 
-    if (!IsValid(GameMode) ||
-        GameMode->SanctuaryLevelName != SanctuaryMapName)
-    {
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[Menu] Set GameMode SanctuaryLevelName To holyplace")
-        );
-
-        return;
-    }
-
-    if (!FPackageName::DoesPackageExist(
-        TEXT("/Game/Maps/holyplace")))
-    {
-        UE_LOG(
-            LogTemp,
-            Error,
-            TEXT("[Menu] Sanctuary Map Missing")
-        );
-
-        return;
-    }
-
-    // 진행 중인 복원이나 자동 저장을 중간에 덮어쓰지 않는다.
-    if (Instance->bPendingContinueRestore ||
-        Instance->bPendingHealthRestore ||
-        Instance->bPendingSanctuaryAutoSave)
-    {
-        UE_LOG(
-            LogTemp,
-            Warning,
-            TEXT("[Menu] Sanctuary Return Blocked: Restore Or Save Pending")
-        );
-
-        return;
-    }
-
-    APawn* Pawn = PC->GetPawn();
-
-    UA7FieldGuideComponent* FieldGuide = IsValid(Pawn)
-        ? Pawn->FindComponentByClass<UA7FieldGuideComponent>()
+    ULoadingTransitionSubsystem* Loading = GI
+        ? GI->GetSubsystem<ULoadingTransitionSubsystem>()
         : nullptr;
 
-    if (!IsValid(FieldGuide))
+    if (!IsValid(Loading))
     {
         UE_LOG(
             LogTemp,
             Error,
-            TEXT("[Menu] Sanctuary Return Failed: FieldGuide Missing")
+            TEXT("[Menu] Loading Subsystem Missing")
         );
 
         return;
     }
 
-    // 기존 공개 함수가 현재 포션 수량을 기록하고,
-    // 성소에서 생성되는 캐릭터에 복원할 준비를 한다.
-    if (!Instance->PreparePotionForLevelTravel())
+    // 포션·도감 전달과 실제 성소 이동은 서브시스템에 맡긴다.
+    if (!Loading->BeginSanctuaryReturn(LoadingFadeWidgetClass))
     {
         UE_LOG(
             LogTemp,
             Warning,
-            TEXT("[Menu] Sanctuary Return Failed: Potion Not Ready")
+            TEXT("[Menu] Could Not Start Sanctuary Transition")
         );
 
         return;
     }
 
-    // 현재 도감과 몬스터 처치 기록을 기존 시스템에 전달한다.
-    Instance->CaptureFieldGuideData(FieldGuide);
+    bLoadRequested = true;
 
-    // 기존 성소 자동 저장 절차를 요청한다.
-    // 성소 GameMode가 포션 복원·충전과 도감 보너스를 확인한 후
-    // 저장하므로, 출발 맵에서 SaveGameData를 먼저 호출하지 않는다.
-    Instance->bPendingSanctuaryAutoSave = true;
+    APlayerController* PC = GetOwningPlayer();
 
-    // 메뉴 일시정지를 해제해야 도착 후 복원 타이머가 진행된다.
     FinishCloseMenu();
+
+    if (IsValid(PC))
+    {
+        FInputModeUIOnly InputMode;
+
+        PC->SetInputMode(InputMode);
+        PC->bShowMouseCursor = false;
+    }
 
     UE_LOG(
         LogTemp,
         Log,
-        TEXT("[Menu] Returning To Sanctuary With Auto Save Requested")
-    );
-
-    UGameplayStatics::OpenLevel(
-        World,
-        FName(TEXT("/Game/Maps/holyplace"))
+        TEXT("[Menu] Sanctuary Transition Requested")
     );
 }
 
@@ -651,8 +585,7 @@ void UMenuWidget::HandleTitleConfirmed()
         return;
     }
 
-    // 타이틀 이동에서는 저장하거나 새 게임 초기화를 하지 않는다.
-    // 기존 저장 파일은 그대로 유지한다.
+    // 타이틀 이동은 로딩 없이 기존 방식으로 처리한다.
     FinishCloseMenu();
 
     UE_LOG(
@@ -684,7 +617,6 @@ void UMenuWidget::HandleQuitConfirmed()
         return;
     }
 
-    // 종료 전 자동 저장은 하지 않는다.
     FinishCloseMenu();
 
     UE_LOG(
@@ -693,8 +625,7 @@ void UMenuWidget::HandleQuitConfirmed()
         TEXT("[Menu] Quit Requested")
     );
 
-    // 패키징 게임에서는 앱 종료,
-    // 일반적인 PIE 테스트에서는 플레이 세션 종료로 동작한다.
+    // 패키지에서는 게임 종료, PIE에서는 플레이 종료로 처리된다.
     UKismetSystemLibrary::QuitGame(
         this,
         PC,
