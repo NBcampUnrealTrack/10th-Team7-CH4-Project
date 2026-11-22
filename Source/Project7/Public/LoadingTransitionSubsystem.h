@@ -45,6 +45,12 @@ public:
         TSubclassOf<ULoadingFadeWidget> WidgetClass
     );
 
+    // 타이틀에서 새 게임을 시작할 때 공통 로딩을 사용한다.
+    bool BeginNewGame(
+        TSoftObjectPtr<UWorld> DestinationLevel,
+        TSubclassOf<ULoadingFadeWidget> WidgetClass
+    );
+
 private:
     // OP 세 개가 모두 끝난 뒤 호출된다.
     UFUNCTION()
@@ -122,6 +128,9 @@ private:
     // OP 종료 후 어떤 작업을 실행할지 구분한다.
     bool bReturningToSanctuary = false;
     bool bLoadingSavedGame = false;
+
+    // OP가 끝난 뒤 새 게임 초기화를 실행할지 구분한다.
+    bool bStartingNewGame = false;
 
     // 준비 조건이 연속으로 충족되기 시작한 시각.
     // 스트리밍이나 복원이 다시 진행되면 초기화한다.

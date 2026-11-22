@@ -803,15 +803,15 @@ void ULoadingTransitionSubsystem::HandleCoverFinished()
         return;
     }
 
-    // 기존 UMG가 제거되기 전에 임시 검은 화면을 표시한다.
+    // 기존 UMG가 맵 이동으로 제거되기 전에
+    // 크기와 폰트를 복사한 임시 화면을 표시한다.
     ShowStaticCover();
 
     ClearFadeWidget();
 
-    // 이전 Controller의 잠금을 정리한다.
+    // 이전 Controller에 추가했던 입력 잠금을 정리한다.
     RestoreCurrentInput();
 
-    // 실제 맵 이동 요청 전까지 게임 입력은 다시 받지 않게 한다.
     if (APlayerController* PC =
         UGameplayStatics::GetPlayerController(GetGameInstance(), 0))
     {
@@ -825,7 +825,7 @@ void ULoadingTransitionSubsystem::HandleCoverFinished()
 
     if (bLoadingSavedGame)
     {
-        // 화면이 완전히 덮인 뒤 기존 불러오기 시스템을 호출한다.
+        // 불러오기 목적지는 기존 시스템이 결정한다.
         UE_LOG(
             LogTemp,
             Log,
@@ -846,9 +846,21 @@ void ULoadingTransitionSubsystem::HandleCoverFinished()
         return;
     }
 
-    if (bReturningToSanctuary)
+    if (bStartingNewGame)
     {
-        // 성소 도착 후 재충전·처치 기록 초기화·자동 저장을 요청한다.
+        // 새 게임 초기화도 화면이 검게 덮인 뒤 실행한다.
+        // 실제 데이터 초기화는 기존 GameInstance가 담당한다.
+        Instance->StartNewGame();
+
+        UE_LOG(
+            LogTemp,
+            Log,
+            TEXT("[Loading] Covered - New Game Initialized")
+        );
+    }
+    else if (bReturningToSanctuary)
+    {
+        // 성소 복귀 후 기존 GameMode가 재충전·자동 저장을 실행한다.
         Instance->bPendingSanctuaryAutoSave = true;
 
         UE_LOG(
@@ -1156,10 +1168,10 @@ void ULoadingTransitionSubsystem::FinishTransition()
     bTransitionActive = false;
     bWaitingForMap = false;
 
-    // 이동 종류도 반드시 초기화한다.
-    // 다음 스테이지 이동이 이전 불러오기 동작으로 실행되지 않게 한다.
+    // 이동 종류가 다음 요청에 남지 않게 초기화한다.
     bReturningToSanctuary = false;
     bLoadingSavedGame = false;
+    bStartingNewGame = false;
 
     DestinationReadySince = -1.0;
     ReadyAttemptCount = 0;
@@ -1179,4 +1191,127 @@ void ULoadingTransitionSubsystem::FinishTransition()
 
     FadeWidgetClass = nullptr;
     TargetPackageName.Empty();
+}
+
+bool ULoadingTransitionSubsystem::BeginNewGame(
+    TSoftObjectPtr<UWorld> DestinationLevel,
+    TSubclassOf<ULoadingFadeWidget> WidgetClass)
+{
+    if (bTransitionActive)
+    {
+        UE_LOG(
+            LogTemp,
+            Warning,
+            TEXT("[Loading] New Game Blocked: Transition Active")
+        );
+
+        return false;
+    }
+
+    if (DestinationLevel.IsNull() || !WidgetClass)
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Loading] New Game: Map Or Loading Widget Missing")
+        );
+
+        return false;
+    }
+
+    UGameInstance* GI = GetGameInstance();
+    UWorld* World = GI ? GI->GetWorld() : nullptr;
+
+    UA7GameInstance* Instance = Cast<UA7GameInstance>(GI);
+
+    APlayerController* PC = World
+        ? UGameplayStatics::GetPlayerController(World, 0)
+        : nullptr;
+
+    // 타이틀에는 플레이어 Pawn이 없어도 된다.
+    if (!IsValid(World) ||
+        !IsValid(Instance) ||
+        !IsValid(PC) ||
+        !GI->GetGameViewportClient())
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Loading] New Game: Required Object Missing")
+        );
+
+        return false;
+    }
+
+    const FString DestinationPackage =
+        DestinationLevel.ToSoftObjectPath().GetLongPackageName();
+
+    if (!FPackageName::DoesPackageExist(DestinationPackage))
+    {
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Loading] New Game Map Missing: %s"),
+            *DestinationPackage
+        );
+
+        return false;
+    }
+
+    FadeWidgetClass = WidgetClass;
+
+    FadeWidget = CreateWidget<ULoadingFadeWidget>(
+        PC,
+        FadeWidgetClass
+    );
+
+    if (!IsValid(FadeWidget.Get()) ||
+        !FadeWidget->IsTransitionReady())
+    {
+        ClearFadeWidget();
+        FadeWidgetClass = nullptr;
+
+        UE_LOG(
+            LogTemp,
+            Error,
+            TEXT("[Loading] New Game Loading Widget Bindings Missing")
+        );
+
+        return false;
+    }
+
+    TargetPackageName = DestinationPackage;
+
+    bReturningToSanctuary = false;
+    bLoadingSavedGame = false;
+    bStartingNewGame = true;
+
+    bTransitionActive = true;
+    bWaitingForMap = false;
+
+    DestinationReadySince = -1.0;
+    ReadyAttemptCount = 0;
+
+    FadeWidget->OnCoverFinished.AddUniqueDynamic(
+        this,
+        &ULoadingTransitionSubsystem::HandleCoverFinished
+    );
+
+    FadeWidget->AddToViewport(1000);
+
+    BlockCurrentInput();
+
+    UGameplayStatics::SetGamePaused(World, false);
+
+    // 새 게임 초기화와 실제 맵 이동은 OP가 끝난 뒤 실행한다.
+    FadeWidget->PlayCover();
+
+    UE_LOG(
+        LogTemp,
+        Log,
+        TEXT("[Loading] New Game Transition Started: %s"),
+        *TargetPackageName
+    );
+
+    return true;
 }
