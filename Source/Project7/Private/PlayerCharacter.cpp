@@ -501,23 +501,48 @@ FVector APlayerCharacter::GetDesiredFacingDirection() const
 
 void APlayerCharacter::UpdateAttackTurn(float DeltaTime)
 {
+	const bool bAttacking = IsAttackingState();
+
+	// 공격 중 노린 적이 있으면 그 적 방향을 계속 목표로 삼는다 (적이 움직여도 따라 돈다)
+	AActor* AimTarget = (bAttacking && bTrackTargetWhileAttacking && CombatComponent) ? CombatComponent->GetAimTarget() : nullptr;
+	if (IsValid(AimTarget) && AttackTurnSpeed > 0.0f)
+	{
+		const FVector ToTarget = (AimTarget->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+		if (!ToTarget.IsNearlyZero())
+		{
+			FacingTargetYaw = ToTarget.Rotation().Yaw;
+			bTurningToFacing = true;
+		}
+	}
+	else
+	{
+		AimTarget = nullptr;
+	}
+
+	// 공격이 끝났으면 이동 방향 회전(RotationRate)에게 맡긴다
+	if (!bAttacking)
+	{
+		bTurningToFacing = false;
+	}
+
+	// 적을 향해 도는 중에는 "이동 방향으로 회전" 을 잠시 끈다. (둘이 싸우면 몸이 떨리거나 적을 못 본다)
+	const bool bHoldFacing = bAttacking && (bKeepFacingWhileAttacking || bTurningToFacing);
+	GetCharacterMovement()->bOrientRotationToMovement = bHoldFacing ? false : bDefaultOrientToMovement;
+
 	if (!bTurningToFacing)
 	{
 		return;
 	}
 
-	// 공격이 끝났으면 이동 방향 회전(RotationRate)에게 맡긴다
-	if (!IsAttackingState())
-	{
-		bTurningToFacing = false;
-		return;
-	}
+	// 처음엔 빠르게, 목표에 가까워질수록 천천히 (끝에서 툭 멈추지 않도록)
+	const float CurrentYaw = GetActorRotation().Yaw;
+	const float Delta = FRotator::NormalizeAxis(FacingTargetYaw - CurrentYaw);
+	const float Speed = AttackTurnSpeed * FMath::Clamp(FMath::Abs(Delta) / 45.0f, 0.25f, 1.0f);
+	const float Step = FMath::Clamp(Delta, -Speed * DeltaTime, Speed * DeltaTime);
+	SetActorRotation(FRotator(0.0f, CurrentYaw + Step, 0.0f));
 
-	const FRotator Target(0.0f, FacingTargetYaw, 0.0f);
-	const FRotator NewRot = FMath::RInterpConstantTo(FRotator(0.0f, GetActorRotation().Yaw, 0.0f), Target, DeltaTime, AttackTurnSpeed);
-	SetActorRotation(NewRot);
-
-	if (FMath::Abs(FRotator::NormalizeAxis(NewRot.Yaw - FacingTargetYaw)) < 0.5f)
+	// 다 돌았으면 끝 (적을 추적 중이면 다음 프레임에 다시 목표가 갱신된다)
+	if (!AimTarget && FMath::Abs(Delta - Step) < 0.5f)
 	{
 		bTurningToFacing = false;
 	}

@@ -332,6 +332,11 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack", meta = (ClampMin = "0.0"))
 	float AttackTurnSpeed = 1440.0f;
 
+	// true: 공격 중 노린 적(화면 안의 적)이 있으면 공격이 끝날 때까지 그 적을 향해 몸을 계속 돌린다.
+	//       (이동하면서 공격해도 몸이 적을 바라봄. 적이 움직이면 따라 돈다)
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack")
+	bool bTrackTargetWhileAttacking = true;
+
 	// 상체만 적을 향해 비트는 최대 각도 (넘으면 이 각도까지만). 0 = 상체 조준 끄기
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Movement|Attack", meta = (ClampMin = "0.0", ClampMax = "120.0"))
 	float MaxUpperBodyAimYaw = 75.0f;
